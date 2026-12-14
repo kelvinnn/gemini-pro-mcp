@@ -63,6 +63,7 @@ exclude = ["docs/demo.gif", "docs/checkout-review.gif", "docs/social-preview.png
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/gemini_pro_mcp"]
+exclude = ["src/gemini_pro_mcp/.skillspector-baseline.yaml"]
 
 [dependency-groups]
 dev = [

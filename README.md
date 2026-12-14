@@ -88,6 +88,17 @@ claude mcp add gemini-pro --scope user -- uv --directory /path/to/gemini-pro-mcp
 
 **Browser tools.** From the checkout: `uv run --locked gemini-pro-mcp setup --client claude --browser`, then `uv run --locked --extra flow gemini-pro-mcp flow-login`, sign in to Google in the Chrome window that opens, and close that window before using the tools.
 
+### Scan it yourself
+
+SkillSpector (a security scanner for agent skills) is not required, but if you use it, both parts ship a baseline of findings that were checked by hand, each with its reason (`.skillspector-baseline.yaml`). Read the reasons before you trust them:
+
+```bash
+skillspector scan plugins/gemini-pro --use-shipped-baseline
+skillspector scan src/gemini_pro_mcp --use-shipped-baseline
+```
+
+Without the baseline the server scores high because the scanner matches the secret filter's own refuse list (`.env`, `.npmrc`, `.netrc`), the opt-in auto-approve setting and the fixed `git`/`agy`/Chrome commands. With it, the plugin scored 0 and the server 3 (one low note: pages load in English so the tools can find buttons by their labels).
+
 ### Risks that remain
 
 - **Google's terms.** The browser tools automate Google's web apps (Flow, the Gemini app, Notebooks, AI Mode). Google may object to that, and may limit or suspend the account. Use a separate Google account for the browser profile if you can.

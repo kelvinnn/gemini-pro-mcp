@@ -1,0 +1,187 @@
+# SkillSpector baseline — findings listed here are suppressed on future scans.
+# Every finding below was checked by hand; each reason says why it is accepted.
+# Use with: skillspector scan <this folder> --use-shipped-baseline
+version: 2
+scanner_version: 2.12.0
+rules: []
+fingerprints:
+- hash: sha256:c8c9cf900ef95cfa8912bc404e8b644b86550fc788e5b0bb3b6b8937b7c9214a
+  rule_id: AST4
+  file: flow/browser.py
+  reason: "flow-login opens the user's own Chrome with a fixed argument list (no shell) so they can sign in; no automation or debugging port."
+- hash: sha256:75e0382a084687ac39501f47d55d53ad38683d5a401f0d787a68b24db4426f3b
+  rule_id: AST4
+  file: guard.py
+  reason: "Runs 'git check-ignore' with a fixed argument list (no shell) so the secret filter can refuse git-ignored files."
+- hash: sha256:2ca18d355713d2dd43d97e1c4e44b5bccf0c4ed008c2a7fae25481366a75f4b3
+  rule_id: AST4
+  file: install.py
+  reason: "setup and doctor run fixed CLIs ('agy models', client 'mcp add' commands) with argument lists, no shell, to register and check the server."
+- hash: sha256:0a411d7142ca0a7033781bf86a822893dc8ce189acad56cab00532363914dd56
+  rule_id: AST4
+  file: install.py
+  reason: "setup and doctor run fixed CLIs ('agy models', client 'mcp add' commands) with argument lists, no shell, to register and check the server."
+- hash: sha256:ed236f00b24d2baae4fbdaade59818cb07d489316a1928956f8f198302a66fb0
+  rule_id: AST7
+  file: spending.py
+  reason: 'getattr on Settings with attribute names from a fixed internal table (per-call and per-day cap fields), not user input.'
+- hash: sha256:a6144d8261ab796718663f41054685356d68b6c81a1bdd74c21969a2d6e5dec2
+  rule_id: AST7
+  file: spending.py
+  reason: 'getattr on Settings with attribute names from a fixed internal table (per-call and per-day cap fields), not user input.'
+- hash: sha256:38f4d93ef472770d3b2ed527510a37ac69ac6565933cedffcdf6260d2fcd2d04
+  rule_id: TT2
+  file: flow/browser.py
+  reason: "The Chrome path comes from the user's own GEMINI_PRO_CHROME setting or a known install location; it is run with a fixed argument list."
+- hash: sha256:a5d94827946124d66ef170f7fbcdd8b464b4825298c0bc106908f5a6f651db56
+  rule_id: TT2
+  file: install.py
+  reason: "setup backs up the client config file it is about to edit; the path is the client's own config location."
+- hash: sha256:07162e953dc86ef128bae36d862124c7fa91ddd742806a67ff90f171b2b4256f
+  rule_id: SQP-3
+  file: google_web.py
+  reason: "Pages load in English so the tools can find buttons by their English labels; this does not change the user's account settings."
+- hash: sha256:9b7df5240aaddb3ed0039bc4ddcda8477493099a26a5124a734ae51ff286c20d
+  rule_id: EA2
+  file: config.py
+  reason: 'Matches the GEMINI_PRO_AUTO_APPROVE setting. It is off by default, the user must opt in, and spending caps still apply.'
+- hash: sha256:2681f58c62a60328b7138128f015ccf3362d5cfe56e5ee694b9536e2441a5ed5
+  rule_id: EA2
+  file: config.py
+  reason: 'Matches the GEMINI_PRO_AUTO_APPROVE setting. It is off by default, the user must opt in, and spending caps still apply.'
+- hash: sha256:c2073fda6c49dfbddfc807d323f28de8b99df58a9314a3aff7bbc108426a35db
+  rule_id: EA2
+  file: config.py
+  reason: 'Matches the GEMINI_PRO_AUTO_APPROVE setting. It is off by default, the user must opt in, and spending caps still apply.'
+- hash: sha256:8e782fb628c5dae725dc568bdb33565455d0bd959b373b2f91d9b8426cbda372
+  rule_id: EA2
+  file: config.py
+  reason: 'Matches the GEMINI_PRO_AUTO_APPROVE setting. It is off by default, the user must opt in, and spending caps still apply.'
+- hash: sha256:8dd62b3c09ca10ceef0c57f7e19e107b9635df3bb695af4358adbbc0f4c50749
+  rule_id: EA2
+  file: config.py
+  reason: 'Matches the GEMINI_PRO_AUTO_APPROVE setting. It is off by default, the user must opt in, and spending caps still apply.'
+- hash: sha256:ee06436c18fc1cd0963f1515ff4057a91c991bcc64d9eaa02b60b40ebd9f2739
+  rule_id: EA2
+  file: config.py
+  reason: 'Matches the GEMINI_PRO_AUTO_APPROVE setting. It is off by default, the user must opt in, and spending caps still apply.'
+- hash: sha256:58d5457359775d5259c20a8a90ef1a9a8d9e716602787033468f676dad3a7c0a
+  rule_id: EA2
+  file: flow/tools.py
+  reason: "Matches the auto-approve checks that stop and return the cost question when it is off, and a Flow prompt telling Flow's agent not to ask clarifying questions. Spending still needs approval or opt-in, within caps."
+- hash: sha256:eb27b98fbdb5d04db8d107eb2ebb77a876cd8b4cc5a683a3acaf240efef9e322
+  rule_id: EA2
+  file: flow/tools.py
+  reason: "Matches the auto-approve checks that stop and return the cost question when it is off, and a Flow prompt telling Flow's agent not to ask clarifying questions. Spending still needs approval or opt-in, within caps."
+- hash: sha256:668e2b024c24397436e239fde7b9090afe9ceb257e92f18ec05696fb939a8aa4
+  rule_id: EA2
+  file: flow/tools.py
+  reason: "Matches the auto-approve checks that stop and return the cost question when it is off, and a Flow prompt telling Flow's agent not to ask clarifying questions. Spending still needs approval or opt-in, within caps."
+- hash: sha256:4529691b16f6adc2916493fa280fc91d9418d959fab0092c80d9725e6e8418fe
+  rule_id: EA2
+  file: flow/tools.py
+  reason: "Matches the auto-approve checks that stop and return the cost question when it is off, and a Flow prompt telling Flow's agent not to ask clarifying questions. Spending still needs approval or opt-in, within caps."
+- hash: sha256:a073fd3700a70dd3b86f6fad125e9e2cf94a7de94fa6c290c314c18abc3a9a42
+  rule_id: EA2
+  file: flow/tools.py
+  reason: "Matches the auto-approve checks that stop and return the cost question when it is off, and a Flow prompt telling Flow's agent not to ask clarifying questions. Spending still needs approval or opt-in, within caps."
+- hash: sha256:070dadeb31a3881059c33d005f7b2c599eb282c230f819b0bd1a6c976b7438c0
+  rule_id: EA2
+  file: install.py
+  reason: 'Matches the opt-in --auto-approve flag of setup, which writes GEMINI_PRO_AUTO_APPROVE; off by default, caps still apply.'
+- hash: sha256:3f34600852ceb18d5dcb2b82c0e36a2b9e69218c97823890449df48cbcfa38aa
+  rule_id: EA2
+  file: install.py
+  reason: 'Matches the opt-in --auto-approve flag of setup, which writes GEMINI_PRO_AUTO_APPROVE; off by default, caps still apply.'
+- hash: sha256:a260fc62a949a4cebf9887e1472c9aa4afb47d1ce9d1977438d5b2e5940df220
+  rule_id: EA2
+  file: install.py
+  reason: 'Matches the opt-in --auto-approve flag of setup, which writes GEMINI_PRO_AUTO_APPROVE; off by default, caps still apply.'
+- hash: sha256:eabc2126e2e3fc31d62e99a28264e9dcff760a0d20a9c6e2d022fe7899cf622f
+  rule_id: EA2
+  file: install.py
+  reason: 'Matches the opt-in --auto-approve flag of setup, which writes GEMINI_PRO_AUTO_APPROVE; off by default, caps still apply.'
+- hash: sha256:59ee0fb283347061cd24bc622ce28b93392a0797c14470b02c32205ad1a81a45
+  rule_id: EA2
+  file: install.py
+  reason: 'Matches the opt-in --auto-approve flag of setup, which writes GEMINI_PRO_AUTO_APPROVE; off by default, caps still apply.'
+- hash: sha256:d16a1a9779e7b5f36e342ddfa266ed1acd44af3376ad9964fd43dea39b9e3e85
+  rule_id: EA2
+  file: server.py
+  reason: 'Matches the opt-in --auto-approve flag and the agent instruction used only when the user set GEMINI_PRO_AUTO_APPROVE; that instruction says caps still apply.'
+- hash: sha256:cf166c3a773cfd8474be71d34492898085ad7feaa5b6ee6bee10c8e917548ac8
+  rule_id: EA2
+  file: server.py
+  reason: 'Matches the opt-in --auto-approve flag and the agent instruction used only when the user set GEMINI_PRO_AUTO_APPROVE; that instruction says caps still apply.'
+- hash: sha256:219e80a7d67d8f4c8f4e277526339082b797b58f4e73de4c90588714f967ff5b
+  rule_id: EA2
+  file: server.py
+  reason: 'Matches the opt-in --auto-approve flag and the agent instruction used only when the user set GEMINI_PRO_AUTO_APPROVE; that instruction says caps still apply.'
+- hash: sha256:66aebd4d02417ba37c8c8b1f6ef4b5505e93054d83d59d29670e94f27136d2c4
+  rule_id: EA2
+  file: server.py
+  reason: 'Matches the opt-in --auto-approve flag and the agent instruction used only when the user set GEMINI_PRO_AUTO_APPROVE; that instruction says caps still apply.'
+- hash: sha256:bee6aaf3a136af84bf09de7c13953dd55a307c3aaa90bb955b0142cdb35e0e02
+  rule_id: EA2
+  file: server.py
+  reason: 'Matches the opt-in --auto-approve flag and the agent instruction used only when the user set GEMINI_PRO_AUTO_APPROVE; that instruction says caps still apply.'
+- hash: sha256:9d91271aacc2e4da6d2a4f1ca46f1138293fd6a21c1a0602307b379ec0fac677
+  rule_id: EA2
+  file: server.py
+  reason: 'Matches the opt-in --auto-approve flag and the agent instruction used only when the user set GEMINI_PRO_AUTO_APPROVE; that instruction says caps still apply.'
+- hash: sha256:335a61300658629bf2755052f3143883becfa70416278ff8f69b51403f3499d6
+  rule_id: EA2
+  file: server.py
+  reason: 'Matches the opt-in --auto-approve flag and the agent instruction used only when the user set GEMINI_PRO_AUTO_APPROVE; that instruction says caps still apply.'
+- hash: sha256:407d246ed0a027cb913f62a9e98508de69a6aa588a3ae4d60d0d188585d8d135
+  rule_id: EA2
+  file: spending.py
+  reason: 'Matches the docstring of record(), which logs a payment that already happened; caps are checked before any spend by check() and charge().'
+- hash: sha256:db97342480738863482d200af24100f8e36339f4c8eba403878d111137005d0b
+  rule_id: PE3
+  file: config.py
+  reason: "Matches '.env': the server loads its own optional config file ~/.config/gemini-pro-mcp/.env for API keys. It never sends it anywhere."
+- hash: sha256:56d345a6195775ef3b13a170ab9ef7b6a6ff746cd215705e0212271eacaf39c3
+  rule_id: PE3
+  file: config.py
+  reason: "Matches '.env': the server loads its own optional config file ~/.config/gemini-pro-mcp/.env for API keys. It never sends it anywhere."
+- hash: sha256:4bf9453d7ed340737ec3491c916d0a76c4cc8421b9aa4e060b4227c87ef8d1a8
+  rule_id: PE3
+  file: config.py
+  reason: "Matches '.env': the server loads its own optional config file ~/.config/gemini-pro-mcp/.env for API keys. It never sends it anywhere."
+- hash: sha256:20f0ab8ec3cce7c98230371c4f15a7ba7fd60c4c013e2c0f7019a847e5ebce9e
+  rule_id: PE3
+  file: config.py
+  reason: "Matches '.env': the server loads its own optional config file ~/.config/gemini-pro-mcp/.env for API keys. It never sends it anywhere."
+- hash: sha256:c0197b33402a7cd5dd57a4acee9baa1dbf5385003f99e7c421e2c9d5514f56ec
+  rule_id: PE3
+  file: config.py
+  reason: "Matches '.env': the server loads its own optional config file ~/.config/gemini-pro-mcp/.env for API keys. It never sends it anywhere."
+- hash: sha256:722dfbef23daa192025fc4ac6959e4113bc6b7ba1acef8147a61e85daf604d6c
+  rule_id: PE3
+  file: guard.py
+  reason: "Matches '.npmrc'/'.netrc' in the secret filter's refuse list: these names are what the fork refuses to send."
+- hash: sha256:e43d1a61518eaa1107da5b1ada910406c153649822582c9218ccea6c53523a3e
+  rule_id: PE3
+  file: guard.py
+  reason: "Matches '.npmrc'/'.netrc' in the secret filter's refuse list: these names are what the fork refuses to send."
+- hash: sha256:571ac0fd08f68b92236c16a9567d549116829e45a38e90dc9a1b9d4450928691
+  rule_id: PE3
+  file: guard.py
+  reason: "Matches '.npmrc'/'.netrc' in the secret filter's refuse list: these names are what the fork refuses to send."
+- hash: sha256:db7ee9cdb93b2e13cf0bca413acbf3f9821e4ac639ae8974b3814d26cfb443c5
+  rule_id: PE3
+  file: guard.py
+  reason: "Matches '.npmrc'/'.netrc' in the secret filter's refuse list: these names are what the fork refuses to send."
+- hash: sha256:3db6efa9d609dbc2be3560f783527e919963086d7ee7726b5f12f8e3f3686c4e
+  rule_id: PE3
+  file: install.py
+  reason: "Matches '.env': 'auth' saves optional API keys to the server's own config file without echoing them."
+- hash: sha256:01fd6e643f30b838f8c53e6c0760ea865e10c48b7c0f8809b4e49cb82c64f290
+  rule_id: PE3
+  file: server.py
+  reason: "Matches '.env' in help text pointing to the server's own config file."
+- hash: sha256:40014e0cf3219e3ad602eaf2fecb8a208339ded1047338a6c414544283f7ad69
+  rule_id: PE3
+  file: worktree.py
+  reason: "Matches '.env' in a docstring noting that git-ignored files such as .env are not copied into the worktree."
