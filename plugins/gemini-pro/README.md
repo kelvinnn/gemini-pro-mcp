@@ -8,6 +8,10 @@ Use your Google AI Pro subscription from Claude Code. This plugin adds one local
 /plugin install gemini-pro --marketplace kelvinnn/gemini-pro-mcp
 ```
 
+## Why a hardened fork
+
+A security review of the upstream server (v0.1.8) found no malware, but found that it could spend Flow credits without asking, let Gemini edit your folder in place, send `.env` files and keys unfiltered, have Claude send files and conversation context without telling you, leave a debugging port open on a signed-in Google browser, and install unpinned code. This fork keeps every feature and adds safeguards for each of those. The full reasoning, the settings and the risks that remain are in the fork's [README](https://github.com/kelvinnn/gemini-pro-mcp#why-this-fork-exists).
+
 ## What Claude can do with it
 
 - Ask Gemini for a second opinion on a file or a diff, on the plan's limits.

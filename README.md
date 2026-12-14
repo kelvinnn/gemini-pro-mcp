@@ -5,6 +5,19 @@
 
 This is a fork of [Muzaqil555/gemini-pro-mcp](https://github.com/Muzaqil555/gemini-pro-mcp) by Muzaqil Hesenli (MIT). Every feature is the upstream author's work and is kept; this fork adds safeguards around what leaves your machine, what can spend money and what can change your files. It is not published to PyPI: install it from a commit of this repository that you have reviewed (see [Install the fork](#install-the-fork)).
 
+### Why this fork exists
+
+A security review of upstream v0.1.8 found no malware, and every host the server talks to belongs to Google. It did find six places where the server could send data, spend money or change files without the user knowing:
+
+1. **Credits spent without asking.** `flow_make_video` answered Flow's cost question itself, ignoring `GEMINI_PRO_AUTO_APPROVE`, although the module said every spend needs approval.
+2. **Edits where "read-only" was promised.** `gemini_code` ran the Antigravity CLI in `accept-edits` mode directly in your folder, while `agy.py` said every call runs in read-only plan mode.
+3. **No filter on what is sent.** Files named in `paths` went into the prompt, and folders went to `--add-dir`, unchecked, so `.env` files and private keys could reach Google.
+4. **Context sent without telling you.** The plugin's skill and commands told the agent to send local files and conversation context to Gemini without asking first.
+5. **An open door to the signed-in browser.** The browser tools started Chrome with `--remote-debugging-port` on 127.0.0.1 against a profile signed in to Google, so any program on the machine could drive that Google account while Chrome ran.
+6. **Unpinned installs.** The install lines used `uvx gemini-pro-mcp` (whatever PyPI serves that day), and `uvx --from git+...` ignores `uv.lock`, so two installs could run different code and dependencies.
+
+The choice was to keep every feature and add safeguards, rather than remove tools: what the tools do is useful, and the problems were about consent, spending and isolation. So the fork adds checks where data leaves your machine, where money is spent and where files change, plus local records of each, and leaves the rest of the upstream code alone so upstream updates can still be reviewed and merged. The fork is public so the changes can be read and checked by anyone who installs it.
+
 ### Safeguards
 
 | Safeguard | What it does | Settings |
