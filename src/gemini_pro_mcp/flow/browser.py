@@ -32,6 +32,12 @@ from ..config import Settings
 
 FLOW_URL = "https://flow.google.com/"
 
+# Playwright starts Chrome with a mock keychain and a plain-text password store.
+# flow-login signs in with normal Chrome, which encrypts cookies with the real
+# keychain (macOS Keychain, or the desktop keyring on Linux), so with Playwright's
+# defaults the automated Chrome could not read them and would look signed out.
+KEEP_REAL_KEYCHAIN = ["--use-mock-keychain", "--password-store=basic"]
+
 CHROME_ARGS = [
     "--no-first-run",
     "--no-default-browser-check",
@@ -124,8 +130,9 @@ def login(settings: Settings) -> int:
         "1. Sign in with the Google account that has Google AI Pro / Ultra\n"
         "   (consider a separate Google account for automation).\n"
         "2. Open Flow once and accept its terms if asked.\n"
-        "3. Close that Chrome window when done: the MCP server starts the profile\n"
-        "   itself and cannot while this window is open.\n"
+        "3. Quit that Chrome when done (on macOS: Chrome > Quit, or Cmd+Q; closing\n"
+        "   the window is not enough). The MCP server starts the profile itself and\n"
+        "   cannot while this Chrome is running.\n"
         f"Profile folder: {profile}"
     )
     return 0
@@ -216,6 +223,7 @@ async def _connect(settings: Settings, loop: asyncio.AbstractEventLoop):
             executable_path=chrome,
             headless=False,
             args=CHROME_ARGS,
+            ignore_default_args=KEEP_REAL_KEYCHAIN,
             accept_downloads=True,
             no_viewport=True,
         )

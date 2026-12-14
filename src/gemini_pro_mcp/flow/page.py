@@ -60,9 +60,24 @@ SNAPSHOT_JS = r"""(prefix) => {
 
 # Downloads a URL inside the page (with its cookies) and returns base64.
 FETCH_JS = r"""async (src) => {
-  const response = await fetch(src);
-  if (!response.ok) throw new Error('HTTP ' + response.status);
-  const blob = await response.blob();
+  let blob;
+  try {
+    const response = await fetch(src);
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    blob = await response.blob();
+  } catch (error) {
+    // Gemini revokes the blob: URL of a finished image while still showing it.
+    // Copy the displayed image through a canvas instead (full size, as PNG).
+    const img = [...document.querySelectorAll('img')]
+      .find(i => (i.currentSrc || i.src) === src && i.complete && i.naturalWidth);
+    if (!img) throw error;
+    const canvas = document.createElement('canvas');
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    canvas.getContext('2d').drawImage(img, 0, 0);
+    blob = await new Promise((resolve, reject) =>
+      canvas.toBlob(b => (b ? resolve(b) : reject(error)), 'image/png'));
+  }
   const buffer = new Uint8Array(await blob.arrayBuffer());
   let binary = '';
   for (let i = 0; i < buffer.length; i += 0x8000)

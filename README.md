@@ -86,7 +86,7 @@ claude mcp add gemini-pro --scope user -- uv --directory /path/to/gemini-pro-mcp
 
 **Claude Code plugin.** The plugin starts the server with `uvx --constraints <plugin>/constraints.txt --from git+https://github.com/kelvinnn/gemini-pro-mcp@<commit> gemini-pro-mcp`. The commit is pinned in `plugins/gemini-pro/.claude-plugin/plugin.json` and is changed by hand when the fork changes; check it before you install or update the plugin. `uvx` cannot use `uv.lock`, so the constraints file pins the same versions without hash checking; the checkout install is the stronger option.
 
-**Browser tools.** From the checkout: `uv run --locked gemini-pro-mcp setup --client claude --browser`, then `uv run --locked --extra flow gemini-pro-mcp flow-login`, sign in to Google in the Chrome window that opens, and close that window before using the tools.
+**Browser tools.** From the checkout: `uv run --locked gemini-pro-mcp setup --client claude --browser`, then `uv run --locked --extra flow gemini-pro-mcp flow-login`, sign in to Google in the Chrome window that opens, and quit that Chrome (Cmd+Q on macOS; closing the window is not enough) before using the tools.
 
 ### Scan it yourself
 
@@ -409,7 +409,7 @@ By default the server tells the model to **confirm with you before every paid ca
 uv run --locked --extra flow gemini-pro-mcp flow-login
 ```
 
-Sign in, close that window, then set `GEMINI_PRO_ENABLE_BROWSER=1` (the older `GEMINI_PRO_ENABLE_FLOW=1` still works). This enables every browser-based tool: Flow, the Gemini app, AI Mode and the other Google AI sites, all in that one signed-in profile.
+Sign in, quit that Chrome (Cmd+Q on macOS), then set `GEMINI_PRO_ENABLE_BROWSER=1` (the older `GEMINI_PRO_ENABLE_FLOW=1` still works). This enables every browser-based tool: Flow, the Gemini app, AI Mode and the other Google AI sites, all in that one signed-in profile.
 
 | Tool | What it does | Credits |
 |---|---|---|
