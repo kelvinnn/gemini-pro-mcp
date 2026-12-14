@@ -84,6 +84,8 @@ async def test_launches_the_profile_over_a_pipe(fake_playwright, tmp_path):
     assert options["executable_path"] == "/usr/bin/true"
     assert options["headless"] is False
     assert not any("remote-debugging-port" in a for a in options["args"])
+    # Use the real keychain, as flow-login's Chrome does, or the cookies are unreadable.
+    assert {"--use-mock-keychain", "--password-store=basic"} <= set(options["ignore_default_args"])
     # Every request goes through the site guard.
     assert context.routes and context.routes[0][1] is browser.guard_request
     if sys.platform != "win32":
