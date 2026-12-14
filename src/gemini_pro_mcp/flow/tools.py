@@ -34,11 +34,11 @@ from typing import Literal
 from mcp.server.mcpserver import MCPServer
 from mcp_types import ToolAnnotations
 
-from .. import agy, spending
+from .. import agy, sites, spending
 from ..config import Settings, spending_note
 from ..stitch import StitchError, stitch
 from . import page as flow_page_lib
-from .browser import FlowError, connect, lock_for
+from .browser import FlowError, connect, lock_for, release
 
 HOME = "https://flow.google.com/?hl=en"
 PROJECT = "https://flow.google.com/project/{id}?hl=en"
@@ -90,23 +90,27 @@ class Flow:
         self.lock = lock_for("flow.google.com")  # tool calls and jobs take turns
         await self.lock.acquire()
         try:
-            self.playwright, self.browser = await connect(self.settings)
+            self.playwright, self.context = await connect(self.settings)
+        except BaseException:
+            self.lock.release()
+            raise
+        try:
             self.page = await self._page()
         except BaseException:
+            release()
             self.lock.release()
             raise
         return self
 
     async def __aexit__(self, *exc):
-        self.lock.release()  # the shared connection stays open (see browser.connect)
+        release()  # the shared browser stays open until it is idle (see browser.py)
+        self.lock.release()
 
     async def _page(self):
-        pages = [page for context in self.browser.contexts for page in context.pages]
-        for page in pages:
+        for page in self.context.pages:
             if flow_page_lib.on_host(page.url, "flow.google.com"):
                 return page
-        context = self.browser.contexts[0]
-        page = await context.new_page()
+        page = await self.context.new_page()
         await page.goto(HOME, wait_until="domcontentloaded")
         return page
 
@@ -173,6 +177,10 @@ class Flow:
             ) == "true":
                 return None
         return last
+
+    async def reply_for_model(self) -> str:
+        """The latest agent reply, marked as untrusted page content."""
+        return sites.untrusted(await self.last_reply(), "flow.google.com")
 
     async def last_reply(self) -> str:
         bubbles = self.page.locator(BUBBLE)
@@ -885,7 +893,8 @@ def register(mcp: MCPServer, settings: Settings) -> None:
         try:
             async with Flow(settings) as flow:
                 await flow.open_project(project_id)
-                reply = await flow.send(request, new_session=new_session, wait_seconds=wait_seconds)
+                raw = await flow.send(request, new_session=new_session, wait_seconds=wait_seconds)
+                reply = sites.untrusted(raw, "flow.google.com")
                 if await flow.pending_permission() is not None:
                     if not settings.auto_approve:
                         return (
@@ -898,7 +907,7 @@ def register(mcp: MCPServer, settings: Settings) -> None:
                     paths = await flow.approve(settings.output_dir, stem, 900, tool="flow_generate")
                     if not paths:
                         return (
-                            f"Approved ({reply.splitlines()[-1] if reply else ''}). Not ready "
+                            f"Approved ({raw.splitlines()[-1][:200] if raw else ''}). Not ready "
                             "yet; call flow_collect in a few minutes."
                         )
                     return "\n".join(f"Saved: {p}" for p in paths) + f"\n\nFlow said:\n{reply}"
@@ -929,7 +938,7 @@ def register(mcp: MCPServer, settings: Settings) -> None:
                 paths = await flow.approve(
                     settings.output_dir, stem, wait_seconds, tool="flow_approve"
                 )
-                reply = await flow.last_reply()
+                reply = await flow.reply_for_model()
                 if not paths:
                     return (
                         "Approved (credits are being spent). The media is not ready yet. "

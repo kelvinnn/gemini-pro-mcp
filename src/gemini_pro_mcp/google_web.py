@@ -19,36 +19,18 @@ from urllib.parse import parse_qsl, quote_plus, urlparse, urlsplit, urlunsplit
 from mcp.server.mcpserver import MCPServer
 from mcp_types import ToolAnnotations
 
-from . import audit, benefits, guard
+from . import audit, benefits, guard, sites
 from .config import Settings
 from .flow import page as page_lib
-from .flow.browser import FlowError, connect, lock_for
+from .flow.browser import FlowError, connect, lock_for, release
 
 PAID = ToolAnnotations(
     readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True
 )
 
-# Sites the tools may open and operate. Sign-in, payment and account pages are
-# deliberately absent; Gmail is left to its official connector (sending mail).
-OPERATE = {
-    "flow.google.com",
-    "gemini.google.com",
-    "notebooklm.google.com",
-    "notebook.google.com",
-    "aistudio.google.com",
-    "jules.google.com",
-    "colab.research.google.com",
-    "www.google.com",
-    "labs.google",
-    "www.flowmusic.app",
-    "flowmusic.app",
-    "playground.google",
-    "earth.google.com",
-    "docs.google.com",
-    "drive.google.com",
-    "antigravity.google",
-}
-READ_ONLY_SITES = {"one.google.com", "support.google.com", "developers.google.com"}
+# Sites the tools may open and operate, and the pages that never load: see sites.py.
+OPERATE = sites.OPERATE
+READ_ONLY_SITES = sites.READ_ONLY_SITES
 
 FETCH_JS = page_lib.FETCH_JS
 
@@ -70,6 +52,9 @@ def check_host(host: str, *, operate: bool) -> str:
 def check_url(url: str, *, operate: bool) -> str:
     if not url.startswith("https://"):
         raise FlowError("Give a full https:// URL.")
+    reason = sites.blocked_reason(url)
+    if reason:
+        raise FlowError(f"Refused: {reason}.")
     return check_host(host_of(url), operate=operate)
 
 
@@ -93,18 +78,23 @@ class Tab:
         self.lock = lock_for(self.host)
         await self.lock.acquire()
         try:
-            self.playwright, self.browser = await connect(self.settings)
-            context = self.browser.contexts[0]
+            self.playwright, context = await connect(self.settings)
+        except BaseException:
+            self.lock.release()
+            raise
+        try:
             self.page = next((p for p in context.pages if host_of(p.url) == self.host), None)
             if self.page is None:
                 self.page = await context.new_page()
         except BaseException:
+            release()
             self.lock.release()
             raise
         return self
 
     async def __aexit__(self, *exc):
-        self.lock.release()  # the shared connection stays open (see browser.connect)
+        release()  # the shared browser stays open until it is idle (see browser.py)
+        self.lock.release()
 
     async def goto(self, url: str, settle_ms: int = 4000) -> None:
         await self.page.goto(with_english(url), wait_until="domcontentloaded")
@@ -381,9 +371,10 @@ def register(mcp: MCPServer, settings: Settings) -> None:
                     if await start.count():
                         await start.first.click()
                         await page.wait_for_timeout(3000)
+                        plan = sites.untrusted(state["text"][:3000], "gemini.google.com")
                         return (
                             "Deep Research started (it takes several minutes). Plan:\n"
-                            f"{state['text'][:3000]}\n\nChat: {page.url}\n"
+                            f"{plan}\n\nChat: {page.url}\n"
                             "Fetch the report later with gemini_app_result(chat_url)."
                         )
                 saved = []
@@ -393,7 +384,8 @@ def register(mcp: MCPServer, settings: Settings) -> None:
                         saved.append(await tab.save_media(item["src"], settings.output_dir, stem))
                     except Exception:
                         pass
-                lines = [state["text"].strip()[:8000] or "(no text answer)"]
+                answer = state["text"].strip()[:8000] or "(no text answer)"
+                lines = [sites.untrusted(answer, "gemini.google.com")]
                 lines += [f"Saved: {p}" for p in saved]
                 if not state["done"]:
                     lines.append("(Gemini was still working; call gemini_app_result later.)")
@@ -433,7 +425,7 @@ def register(mcp: MCPServer, settings: Settings) -> None:
                     except Exception:
                         pass
                 status = "finished" if state["done"] else "still working"
-                body = state["text"].strip()[:12000]
+                body = sites.untrusted(state["text"].strip()[:12000], "gemini.google.com")
                 return "\n".join([f"Status: {status}", body, *[f"Saved: {p}" for p in saved]])
         except Exception as e:  # browser automation can fail in many ways
             return failure(e)
@@ -467,6 +459,9 @@ def register(mcp: MCPServer, settings: Settings) -> None:
                     r"""() => [...new Set([...document.querySelectorAll('main a[href^="http"]')]
                       .map(a => a.href).filter(h => !h.includes('google.com')))].slice(0, 15)"""
                 )
-                return last.strip()[:8000] + ("\n\nSources:\n" + "\n".join(links) if links else "")
+                answer = last.strip()[:8000] + (
+                    "\n\nSources:\n" + "\n".join(links) if links else ""
+                )
+                return sites.untrusted(answer, "www.google.com")
         except Exception as e:  # browser automation can fail in many ways
             return failure(e)

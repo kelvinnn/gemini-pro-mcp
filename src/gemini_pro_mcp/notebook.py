@@ -16,7 +16,7 @@ from typing import Literal
 from mcp.server.mcpserver import MCPServer
 from mcp_types import ToolAnnotations
 
-from . import audit
+from . import audit, sites
 from .config import Settings
 from .google_web import Tab, failure, local_files
 from .outputs import reserve_output
@@ -260,6 +260,8 @@ def register(mcp: MCPServer, settings: Settings) -> None:
                         continue
                     stable = stable + 1 if state["last"] == last else 0
                     last = state["last"]
+                if last:
+                    last = sites.untrusted(last, HOST)
                 if last and stable < 3:
                     return (
                         f"{last}\n\n(The answer was still being written when wait_seconds "
@@ -322,7 +324,7 @@ def register(mcp: MCPServer, settings: Settings) -> None:
                 changed = "" if panel != before else " (panel unchanged; check the notebook)"
                 lines = [f"{STUDIO[output]}: {status}{changed}", *[f"Saved: {p}" for p in saved]]
                 lines.append(f"Notebook: {NOTEBOOK.format(id=notebook_id(notebook))}")
-                lines.append("Studio panel:\n" + panel[:3000])
+                lines.append("Studio panel:\n" + sites.untrusted(panel[:3000], HOST))
                 return "\n".join(lines)
         except Exception as e:  # browser automation can fail in many ways
             return failure(e)

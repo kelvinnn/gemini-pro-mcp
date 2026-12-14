@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlparse
 
-from .. import audit, guard
+from .. import audit, guard, sites
 
 ALLOWED = "https://flow.google.com/"
 
@@ -145,7 +145,7 @@ async def snapshot(page, max_items: int = 200, text_chars: int = 2500) -> str:
             count += 1
         if lines:
             sections.append(f"--- {title} elements ---\n" + "\n".join(lines))
-    return "\n".join(sections)
+    return sites.untrusted("\n".join(sections), urlparse(page.url).hostname or "page")
 
 
 def frame_for(page, ref: str):

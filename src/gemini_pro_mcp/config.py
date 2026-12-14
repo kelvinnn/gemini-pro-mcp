@@ -154,10 +154,8 @@ class Settings:
     sites) are registered: GEMINI_PRO_ENABLE_BROWSER=1 (or ..._ENABLE_FLOW=1)."""
 
     flow_profile_dir: Path
-    """Chrome profile used by the Flow tools (signed in by the user)."""
-
-    flow_cdp_port: int
-    """Remote debugging port of that Chrome."""
+    """Chrome profile used by the browser tools (signed in by the user; mode 700).
+    Playwright starts it over a pipe: no debugging port is opened."""
 
     flow_project: str | None
     """Flow project id to work in; None uses the open or most recent one."""
@@ -198,7 +196,6 @@ class Settings:
                     home / ".config" / "gemini-pro-mcp" / "flow-chrome-profile",
                 )
             ).expanduser(),
-            flow_cdp_port=_int("GEMINI_PRO_FLOW_PORT", 9333),
             flow_project=os.environ.get("GEMINI_PRO_FLOW_PROJECT") or None,
             auto_approve=_flag("GEMINI_PRO_AUTO_APPROVE"),
             flow_max_credits_per_call=_number("GEMINI_PRO_FLOW_MAX_CREDITS_PER_CALL", 100),

@@ -116,7 +116,6 @@ async def test_ask_says_when_the_answer_is_cut_off(monkeypatch, tmp_path):
         agy_timeout=1,
         flow_enabled=True,
         flow_profile_dir=tmp_path,
-        flow_cdp_port=9,
         flow_project=None,
     )
     notebook.register(mcp, settings)
@@ -125,5 +124,5 @@ async def test_ask_says_when_the_answer_is_cut_off(monkeypatch, tmp_path):
     )
     content = result[0] if isinstance(result, tuple) else result
     text = (content.content if hasattr(content, "content") else content)[0].text
-    assert text.startswith("The answer is long")
+    assert text.startswith("<untrusted-page-content") and "\nThe answer is long" in text
     assert "still being written" in text
