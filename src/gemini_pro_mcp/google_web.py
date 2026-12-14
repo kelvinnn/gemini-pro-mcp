@@ -162,6 +162,8 @@ MODELS = {
     "argon": "4 Argon",
 }
 DIRECT_TOOLS = {"image": "Create image", "video": "Create video"}
+# Gemini renamed this button; accept the old and the new label.
+TEMPORARY_CHAT = 'button[aria-label="Turn on temporary chat"], button[aria-label="Temporary chat"]'
 MORE_TOOLS = {
     "music": "Create music",
     "canvas": "Canvas",
@@ -344,7 +346,7 @@ def register(mcp: MCPServer, settings: Settings) -> None:
                 if await skip.count():  # the privacy-preserving answer to the app card
                     await skip.first.click()
                 if temporary:
-                    await page.locator('button[aria-label="Temporary chat"]').first.click()
+                    await page.locator(TEMPORARY_CHAT).first.click()
                     await page.wait_for_timeout(1500)
                 if model:
                     await page.locator('button[aria-label^="Open mode picker"]').first.click()
@@ -390,16 +392,17 @@ def register(mcp: MCPServer, settings: Settings) -> None:
                             f"{plan}\n\nChat: {page.url}\n"
                             "Fetch the report later with gemini_app_result(chat_url)."
                         )
-                saved = []
+                saved, unsaved = [], []
                 stem = time.strftime("gemini-%Y%m%d-%H%M%S")
                 for item in state["media"]:
                     try:
                         saved.append(await tab.save_media(item["src"], settings.output_dir, stem))
-                    except Exception:
-                        pass
+                    except Exception as e:  # say so instead of returning no file silently
+                        unsaved.append(f"{item['kind']}: {str(e).splitlines()[0][:150]}")
                 answer = state["text"].strip()[:8000] or "(no text answer)"
                 lines = [sites.untrusted(answer, "gemini.google.com")]
                 lines += [f"Saved: {p}" for p in saved]
+                lines += [f"Could not save {u}" for u in unsaved]
                 if not state["done"]:
                     lines.append("(Gemini was still working; call gemini_app_result later.)")
                 lines.append(f"Chat: {page.url}")
@@ -430,16 +433,23 @@ def register(mcp: MCPServer, settings: Settings) -> None:
             async with Tab(settings, "gemini.google.com") as tab:
                 await tab.goto(chat_url, settle_ms=6000)
                 state = await wait_for_answer(tab.page, 0, wait_seconds)
-                saved = []
+                saved, unsaved = [], []
                 stem = time.strftime("gemini-%Y%m%d-%H%M%S")
                 for item in state["media"]:
                     try:
                         saved.append(await tab.save_media(item["src"], settings.output_dir, stem))
-                    except Exception:
-                        pass
+                    except Exception as e:  # say so instead of returning no file silently
+                        unsaved.append(f"{item['kind']}: {str(e).splitlines()[0][:150]}")
                 status = "finished" if state["done"] else "still working"
                 body = sites.untrusted(state["text"].strip()[:12000], "gemini.google.com")
-                return "\n".join([f"Status: {status}", body, *[f"Saved: {p}" for p in saved]])
+                return "\n".join(
+                    [
+                        f"Status: {status}",
+                        body,
+                        *[f"Saved: {p}" for p in saved],
+                        *[f"Could not save {u}" for u in unsaved],
+                    ]
+                )
         except Exception as e:  # browser automation can fail in many ways
             return failure(e)
 
