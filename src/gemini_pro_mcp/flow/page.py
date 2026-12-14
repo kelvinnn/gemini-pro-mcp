@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlparse
 
+from .. import audit, guard
+
 ALLOWED = "https://flow.google.com/"
 
 
@@ -234,6 +236,8 @@ async def _act(page, ref: str, action: str, text: str | None, files: list[str] |
         missing = [p for p in paths if not Path(p).is_file()]
         if not paths or missing:
             raise ValueError(f"Give existing local files in `files`. Missing: {missing}")
+        paths = [str(guard.check_file(f)) for f in files or []]
+        audit.record("google_act", f"Google page {urlparse(page.url).hostname}", files=paths)
         is_input = await target.evaluate("e => e.tagName === 'INPUT' && e.type === 'file'")
         if is_input:
             await target.set_input_files(paths)

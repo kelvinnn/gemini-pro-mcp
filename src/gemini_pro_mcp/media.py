@@ -24,6 +24,7 @@ from google.genai import errors
 from mcp.server.mcpserver import Context, MCPServer
 from mcp_types import ToolAnnotations
 
+from . import audit, guard
 from .config import Settings, env_file, spending_note
 from .outputs import reserve_output
 
@@ -216,10 +217,17 @@ def failure_text(interaction: Any) -> str | None:
     )
 
 
+DESTINATION = "Gemini API (Google)"
+
+
 def image_part(path: str) -> dict:
     file = Path(path).expanduser()
     if not file.is_file():
         raise MediaError(f"Image not found: {file}")
+    try:
+        file = guard.check_file(file)
+    except guard.OutboundRefused as e:
+        raise MediaError(str(e)) from None
     if file.stat().st_size > MAX_IMAGE_BYTES:
         raise MediaError(f"Image is larger than 20 MB: {file}")
     mime = mimetypes.guess_type(file.name)[0] or "image/jpeg"
@@ -349,8 +357,16 @@ def register(mcp: MCPServer, settings: Settings) -> Media:
         if len(refs) > 3:
             return "Error: at most 3 reference images are supported."
         try:
+            content = frame_content(prompt, first_frame, last_frame, refs)
+            images = [p for p in (first_frame, last_frame, *refs) if p]
+            audit.record(
+                "video_generate",
+                DESTINATION,
+                files=[guard.check_file(p) for p in images] or None,
+                prompt_chars=len(prompt),
+            )
             return await start_video(
-                frame_content(prompt, first_frame, last_frame, refs),
+                content,
                 aspect_ratio=aspect_ratio,
                 resolution=resolution,
                 name=make_file_name(prompt, file_name, "mp4"),
@@ -360,7 +376,7 @@ def register(mcp: MCPServer, settings: Settings) -> Media:
             )
         except API_ERRORS as e:
             return describe_api_error(e)
-        except MediaError as e:
+        except (MediaError, guard.OutboundRefused) as e:
             return f"Error: {e}"
 
     @paid
@@ -401,8 +417,11 @@ def register(mcp: MCPServer, settings: Settings) -> Media:
                 path = Path(video_path).expanduser()
                 if not path.is_file():
                     return f"Error: video not found: {path}"
+                path = guard.check_file(path)
+                audit.record("video_edit", DESTINATION, files=[path])
                 content.append({"type": "video", "uri": await media.upload_video(path)})
             content.append({"type": "text", "text": instruction})
+            audit.record("video_edit", DESTINATION, prompt_chars=len(instruction))
             return await start_video(
                 content,
                 aspect_ratio=aspect_ratio,
@@ -414,7 +433,7 @@ def register(mcp: MCPServer, settings: Settings) -> Media:
             )
         except API_ERRORS as e:
             return describe_api_error(e)
-        except MediaError as e:
+        except (MediaError, guard.OutboundRefused) as e:
             return f"Error: {e}"
 
     @mcp.tool(
@@ -445,7 +464,7 @@ def register(mcp: MCPServer, settings: Settings) -> Media:
             return await media.finish_video(interaction, wait_seconds, ctx)
         except API_ERRORS as e:
             return describe_api_error(e)
-        except MediaError as e:
+        except (MediaError, guard.OutboundRefused) as e:
             return f"Error: {e}"
 
     @paid
@@ -485,6 +504,12 @@ def register(mcp: MCPServer, settings: Settings) -> Media:
         try:
             content = [image_part(p) for p in input_images or []]
             content.append({"type": "text", "text": prompt})
+            audit.record(
+                "image_generate",
+                DESTINATION,
+                files=[guard.check_file(p) for p in input_images or []] or None,
+                prompt_chars=len(prompt),
+            )
             request: dict = dict(
                 model=model,
                 input=content,
@@ -514,7 +539,7 @@ def register(mcp: MCPServer, settings: Settings) -> Media:
             return f"Saved: {path}\nid: {interaction.id} (pass it as previous_id to refine)"
         except API_ERRORS as e:
             return describe_api_error(e)
-        except MediaError as e:
+        except (MediaError, guard.OutboundRefused) as e:
             return f"Error: {e}"
 
     return media

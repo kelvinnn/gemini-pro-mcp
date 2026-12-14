@@ -19,7 +19,7 @@ from urllib.parse import parse_qsl, quote_plus, urlparse, urlsplit, urlunsplit
 from mcp.server.mcpserver import MCPServer
 from mcp_types import ToolAnnotations
 
-from . import benefits
+from . import audit, benefits, guard
 from .config import Settings
 from .flow import page as page_lib
 from .flow.browser import FlowError, connect, lock_for
@@ -130,12 +130,13 @@ class Tab:
 
 
 def local_files(files: list[str] | None) -> list[str]:
-    """Resolves the files to upload, failing before any browser work if one is missing."""
+    """Resolves the files to upload, failing before any browser work if one is
+    missing or refused by the outbound guard (secrets, .gitignore, allowed roots)."""
     paths = [str(Path(f).expanduser().resolve()) for f in files or []]
     missing = [p for p in paths if not Path(p).is_file()]
     if missing:
         raise ValueError(f"Files not found: {missing}")
-    return paths
+    return [str(guard.check_file(f)) for f in files or []]
 
 
 def failure(e: Exception) -> str:
@@ -327,6 +328,12 @@ def register(mcp: MCPServer, settings: Settings) -> None:
         """
         try:
             paths = local_files(files)
+            audit.record(
+                "gemini_app",
+                "Gemini app (gemini.google.com)",
+                files=paths or None,
+                prompt_chars=len(prompt),
+            )
             async with Tab(settings, "gemini.google.com") as tab:
                 page = tab.page
                 await tab.goto(GEMINI, settle_ms=5000)

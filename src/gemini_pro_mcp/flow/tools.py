@@ -481,7 +481,7 @@ async def plan_shots(settings: Settings, idea: str, lengths: list[int], aspect: 
             idea=idea, aspect=aspect, count=len(lengths), lengths=", ".join(map(str, lengths))
         )
         try:
-            result = await agy.ask(settings, prompt)
+            result = await agy.ask(settings, prompt, tool="flow_make_video (shot plan)")
             shots = parse_shots(result.response, len(lengths))
             if shots:
                 return shots

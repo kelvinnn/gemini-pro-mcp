@@ -20,6 +20,7 @@ from typing import Literal
 from mcp.server.mcpserver import MCPServer
 from mcp_types import ToolAnnotations
 
+from . import audit, guard
 from .config import Settings
 
 # Windows limits a command line to 32 767 characters; keep room for the rest.
@@ -36,8 +37,15 @@ EXIT_GRACE_SECONDS = 10.0
 # tries a search server from the user's agy config or a `curl`. A deny rule instead
 # tells Gemini the tool is off, and it carries on with agy's built-in tools. MCP
 # servers can also act outside the machine (send mail, spend credits), so denying them
-# keeps the read-only tools read-only.
-SESSION_SETTINGS = json.dumps({"permissions": {"deny": ["mcp(*)", "command(*)"]}})
+# keeps the read-only tools read-only. The read_file rules are a second layer behind
+# guard.check_file: they keep Gemini from opening likely secrets inside a folder it was
+# given, which the server itself does not read.
+SECRET_READ_DENY = [f"read_file(**/{pattern})" for pattern in guard.SECRET_PATTERNS]
+SESSION_SETTINGS = json.dumps(
+    {"permissions": {"deny": ["mcp(*)", "command(*)", *SECRET_READ_DENY]}}
+)
+
+DESTINATION = "Gemini (Google) via the Antigravity CLI"
 
 # agy's print mode also can't get approval to read a file. An allow rule should cover
 # that, but in tests with agy 1.5.14, reads under a matching read_file(...) allow rule
@@ -169,10 +177,12 @@ def read_text_file(path: Path, max_chars: int = EMBED_FILE_MAX_CHARS) -> str | N
     return text if len(text) <= max_chars else None
 
 
-def with_files(prompt: str, files: list[Path]) -> str:
+def with_files(prompt: str, files: list[Path], sent: list[dict] | None = None) -> str:
     """Puts the text of small files into the prompt, and lists the rest by path.
 
     The total stays under MAX_PROMPT_CHARS, so the command line fits on Windows.
+    Every file must have passed guard.check_file. `sent`, if given, receives one
+    audit entry per file (path and characters embedded, never the text).
     """
     budget = MAX_PROMPT_CHARS - len(prompt) - 2_000
     included: list[str] = []
@@ -183,8 +193,12 @@ def with_files(prompt: str, files: list[Path]) -> str:
         if text is not None and len(block) <= budget:
             included.append(block)
             budget -= len(block)
+            if sent is not None:
+                sent.append(audit.file_entry(path, len(text)))
         else:
             listed.append(path)
+            if sent is not None:
+                sent.append(audit.file_entry(path, 0))
     parts = []
     if included:
         parts.append(
@@ -197,15 +211,23 @@ def with_files(prompt: str, files: list[Path]) -> str:
 
 
 def workspace_for(paths: list[str] | None) -> tuple[Path, list[Path], list[Path]]:
-    """Returns (working dir, dirs to add, files mentioned) for the given paths."""
+    """Returns (working dir, dirs to add, files mentioned) for the given paths.
+
+    Each path passes the outbound guard first (secret names, .gitignore, allowed
+    roots); a refused path raises guard.OutboundRefused naming it.
+    """
     files: list[Path] = []
     dirs: list[Path] = []
     for raw in paths or []:
-        path = Path(raw).expanduser().resolve()
+        resolved = Path(raw).expanduser().resolve()
+        if not resolved.exists():
+            raise AgyError(f"Path not found: {resolved}")
+        path = guard.check_file(raw)
         if path.is_file():
             files.append(path)
             if path.parent not in dirs:
-                dirs.append(path.parent)
+                # agy gets the file's folder as its workspace: check it like a folder.
+                dirs.append(guard.check_folder(path.parent))
         elif path.is_dir():
             if path not in dirs:
                 dirs.append(path)
@@ -322,13 +344,18 @@ async def ask(
     mode: str = "plan",
     agent: str | None = None,
     cwd: Path | None = None,
+    tool: str = "gemini_ask",
 ) -> AgyResult:
     if not settings.agy_path:
         raise AgyError(INSTALL_HINT)
-    workdir, extra_dirs, files = workspace_for(paths)
+    try:
+        workdir, extra_dirs, files = workspace_for(paths)
+    except guard.OutboundRefused as e:
+        raise AgyError(str(e)) from None
     cwd = cwd or workdir
+    sent: list[dict] = []
     if files:
-        prompt = with_files(prompt, files)
+        prompt = with_files(prompt, files, sent)
     if len(prompt) > MAX_PROMPT_CHARS:
         raise AgyError(
             f"Prompt is {len(prompt)} characters (limit {MAX_PROMPT_CHARS}), with the "
@@ -344,6 +371,13 @@ async def ask(
         timeout=settings.agy_timeout,
         mode=mode,
         agent=agent,
+    )
+    audit.record(
+        tool,
+        DESTINATION,
+        files=sent or None,
+        prompt_chars=len(prompt),
+        folders=[str(d) for d in [cwd, *extra_dirs]],
     )
     out, err = await run_agy_capture(args, cwd, settings.agy_timeout)
     result = parse_output(out)
@@ -467,6 +501,7 @@ def register(mcp: MCPServer, settings: Settings) -> None:
                     RESEARCH_PROMPT.format(question=question),
                     model=model,
                     effort=effort,
+                    tool="gemini_research",
                 )
             )
         except AgyError as e:

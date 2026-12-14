@@ -16,6 +16,7 @@ from typing import Literal
 from mcp.server.mcpserver import MCPServer
 from mcp_types import ToolAnnotations
 
+from . import audit
 from .config import Settings
 from .google_web import Tab, failure, local_files
 from .outputs import reserve_output
@@ -100,6 +101,13 @@ async def add_sources(page, paths: list[str], urls: list[str], text: str | None)
     if not dialog_open:
         await page.locator('button[aria-label="Add source"]').first.click()
         await page.wait_for_timeout(1500)
+    audit.record(
+        "notebook_sources",
+        "Gemini Notebook (notebooklm.google.com)",
+        files=paths or None,
+        urls=len(urls) or None,
+        text_chars=len(text) if text else None,
+    )
     if paths:
         async with page.expect_file_chooser(timeout=15_000) as chooser:
             await click_text(page, "Upload files")

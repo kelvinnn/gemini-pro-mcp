@@ -32,7 +32,10 @@ def test_build_args_is_read_only_and_sandboxed():
     assert args[args.index("--effort") + 1] == "high"
     # Print mode can't ask before an MCP tool runs: it ends the turn with no answer.
     session = json.loads(args[args.index("--settings") + 1])
-    assert session["permissions"]["deny"] == ["mcp(*)", "command(*)"]
+    deny = session["permissions"]["deny"]
+    assert deny[:2] == ["mcp(*)", "command(*)"]
+    # Second layer behind the outbound guard: likely secrets inside a given folder.
+    assert "read_file(**/.env*)" in deny and "read_file(**/id_rsa*)" in deny
 
 
 def test_parse_output_success():
