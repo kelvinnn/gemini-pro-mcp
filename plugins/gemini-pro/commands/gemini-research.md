@@ -13,8 +13,8 @@ $ARGUMENTS
    or project (versions, platform, language, names), keep it to what the search needs
    and leave out anything private (code, keys, internal names, personal data).
 3. **Ask first.** Show the user that question and say it goes to Gemini (Google)
-   through the Antigravity CLI, on their plan's limits. Wait for a yes. If the question is exactly
-   what the user typed, with nothing added, you may send it without asking.
+   through the Antigravity CLI, on their plan's limits. Wait for a yes, even when the
+   question is exactly what the user typed.
 4. Call `gemini_research`. Give the answer in a few short paragraphs or a list, with
    the sources as links. Point out where sources disagree, and any source that looks
    stale.

@@ -48,7 +48,8 @@ Generated files are saved locally; tool results give the path.
 ASK = "Before any paid call, tell the user roughly what it costs and get their OK."
 AUTO = (
     "The user has pre-approved spending (GEMINI_PRO_AUTO_APPROVE): do not ask before "
-    "paid calls; just do what they asked and report the cost afterwards."
+    "paid calls; just do what they asked and report the cost afterwards. The per-call and "
+    "per-day spending caps still apply: if a call is refused for a cap, tell the user."
 )
 
 
