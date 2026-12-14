@@ -30,7 +30,7 @@ class FakeFlow:
     async def media(self):
         return [{}] * 3
 
-    async def approve(self, output_dir, stem, wait_seconds):
+    async def approve(self, output_dir, stem, wait_seconds, **caps):
         return []  # approved and paid, but still in Flow's queue
 
     async def collect_new(self, before, output_dir, stem, wait_seconds):

@@ -211,6 +211,13 @@ async def _act(page, ref: str, action: str, text: str | None, files: list[str] |
         raise ValueError(f"No element [{ref}] (the page changed); call google_page again.")
     if (await target.get_attribute("type")) == "password":
         raise ValueError("Typing into password fields is not allowed.")
+    if on_host(page.url, "flow.google.com") and await target.evaluate(
+        "e => !!e.closest('flow-permission-message')"
+    ):
+        raise ValueError(
+            "Flow's spending question is answered with flow_approve or flow_reject, "
+            "which check the credit caps; google_act does not click it."
+        )
 
     if action == "click":
         try:
