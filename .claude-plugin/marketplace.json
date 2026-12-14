@@ -1,10 +1,10 @@
 {
   "$schema": "https://code.claude.com/schemas/marketplace.json",
   "name": "gemini-pro-mcp",
-  "description": "Google AI Pro as MCP tools for Claude Code.",
+  "description": "Google AI Pro as MCP tools for Claude Code (hardened fork of Muzaqil555/gemini-pro-mcp).",
   "owner": {
-    "name": "Muzaqil Hesenli",
-    "url": "https://github.com/Muzaqil555"
+    "name": "kelvinnn",
+    "url": "https://github.com/kelvinnn"
   },
   "plugins": [
     {

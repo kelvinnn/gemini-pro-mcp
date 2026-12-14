@@ -1,3 +1,11 @@
+# DISABLED in this fork. GitHub only runs workflows in .github/workflows, so this
+# file never runs from here. The fork does not publish to PyPI or to the MCP
+# Registry: the package name "gemini-pro-mcp" belongs to the upstream project
+# (https://github.com/Muzaqil555/gemini-pro-mcp). Install the fork from a pinned
+# commit of a checkout instead (see README, "Hardened fork").
+#
+# Original upstream workflow, kept for reference:
+#
 # Publishes to PyPI when a GitHub release is published, with PyPI trusted
 # publishing (no token stored here). One-time setup on pypi.org: Account ->
 # Publishing -> add a pending publisher for project "gemini-pro-mcp",

@@ -110,14 +110,23 @@ def test_client_commands():
 
 def test_server_command(monkeypatch, tmp_path):
     monkeypatch.setattr(install.shutil, "which", lambda name: name)
+    # Outside a checkout: this interpreter, never the upstream PyPI package.
     monkeypatch.setattr(install, "source_root", lambda: None)
-    _, args = install.server_command(browser=False)
-    assert args == ["--from", f"gemini-pro-mcp=={install.__version__}", "gemini-pro-mcp"]
-    _, args = install.server_command(browser=True)
-    assert args == ["--from", f"gemini-pro-mcp[flow]=={install.__version__}", "gemini-pro-mcp"]
+    for browser in (False, True):
+        command, args = install.server_command(browser=browser)
+        assert (command, args) == (install.sys.executable, ["-m", "gemini_pro_mcp.server"])
+    # From a checkout: uv run --locked, so the client gets exactly uv.lock.
     monkeypatch.setattr(install, "source_root", lambda: tmp_path)
     _, args = install.server_command(browser=True)
-    assert args == ["--directory", tmp_path.as_posix(), "run", "--extra", "flow", "gemini-pro-mcp"]
+    assert args == [
+        "--directory",
+        tmp_path.as_posix(),
+        "run",
+        "--locked",
+        "--extra",
+        "flow",
+        "gemini-pro-mcp",
+    ]
 
 
 def test_pip_only_setup_registers_current_interpreter(monkeypatch):

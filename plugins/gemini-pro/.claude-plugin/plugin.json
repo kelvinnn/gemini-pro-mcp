@@ -1,15 +1,15 @@
 {
   "name": "gemini-pro",
   "version": "0.1.8",
-  "description": "Use your Google AI Pro subscription from Claude Code: Gemini and Deep Research through the Antigravity CLI on the plan's limits, plus Jules, Gemini Notebooks, Google Flow video, Omni Flash video and Nano Banana images.",
+  "description": "Hardened fork: use your Google AI Pro subscription from Claude Code: Gemini and Deep Research through the Antigravity CLI on the plan's limits, plus Jules, Gemini Notebooks, Google Flow video, Omni Flash video and Nano Banana images, with outbound secret filtering, spending caps and an audit log.",
   "author": {
     "name": "Muzaqil Hesenli",
     "url": "https://github.com/Muzaqil555"
   },
-  "homepage": "https://github.com/Muzaqil555/gemini-pro-mcp",
-  "repository": "https://github.com/Muzaqil555/gemini-pro-mcp",
+  "homepage": "https://github.com/kelvinnn/gemini-pro-mcp",
+  "repository": "https://github.com/kelvinnn/gemini-pro-mcp",
   "license": "MIT",
-  "privacyPolicyUrl": "https://github.com/Muzaqil555/gemini-pro-mcp/blob/main/PRIVACY.md",
+  "privacyPolicyUrl": "https://github.com/kelvinnn/gemini-pro-mcp/blob/main/PRIVACY.md",
   "keywords": [
     "gemini",
     "google-ai-pro",
@@ -24,8 +24,10 @@
     "gemini-pro": {
       "command": "uvx",
       "args": [
+        "--constraints",
+        "${CLAUDE_PLUGIN_ROOT}/constraints.txt",
         "--from",
-        "git+https://github.com/Muzaqil555/gemini-pro-mcp@e4fb23d1a4e8c8e330c34e868236004ebc6fe235",
+        "git+https://github.com/kelvinnn/gemini-pro-mcp@PIN_TO_A_PUSHED_COMMIT",
         "gemini-pro-mcp"
       ]
     }
