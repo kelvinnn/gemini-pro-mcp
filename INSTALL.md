@@ -1,34 +1,42 @@
-# Install gemini-pro-mcp from its repository link
+# Install the hardened fork of gemini-pro-mcp from its repository link
 
-When a user shares the repository link and asks you to install or connect it, use the client they name or the client you are running in. The server runs locally over stdio. Check that `uvx --version` works on that machine. If needed, install uv for the current user. [Official uv installation instructions](https://docs.astral.sh/uv/getting-started/installation/)
+This is the hardened fork of [Muzaqil555/gemini-pro-mcp](https://github.com/Muzaqil555/gemini-pro-mcp). It is not on PyPI: never install the `gemini-pro-mcp` package from PyPI or with plain `uvx gemini-pro-mcp`, which would run the upstream package without this fork's safeguards.
 
-## Claude Code
+When a user shares this repository link and asks you to install or connect it, install it from a git checkout at one commit, with locked dependencies. The server runs locally over stdio. Check that `uv --version` and `git --version` work. If needed, install uv for the current user ([official uv installation instructions](https://docs.astral.sh/uv/getting-started/installation/)).
 
-Install the **Claude Code plugin** by default, including when the user describes this project as an MCP. The plugin supplies the server, the `gemini-pro` skill and six slash commands in one installation.
+## Install
 
-1. Run `claude plugin list --json` and look for the exact ID `gemini-pro@gemini-pro-mcp`. A standalone MCP entry only confirms that the server was registered.
-2. If the plugin is missing, run `claude plugin install gemini-pro --marketplace Muzaqil555/gemini-pro-mcp`. If it is already installed but disabled, run `claude plugin enable gemini-pro@gemini-pro-mcp`.
-3. Verify the ID is enabled in `claude plugin list --json`. Start a fresh Claude Code session if needed, then call the plugin's `google_pro_benefits` tool. The user can also try `/gemini-pro:second-opinion`.
+1. Ask the user which commit to install (the one they reviewed), unless they already named it. Do not pick the newest commit on your own.
+2. Clone and pin it:
 
-If the user explicitly asks for **standalone MCP only**, run `uvx gemini-pro-mcp setup --client claude`. On a machine with an existing standalone registration, preserve its settings and use the plugin's connection when checking the plugin.
+   ```bash
+   git clone https://github.com/kelvinnn/gemini-pro-mcp
+   cd gemini-pro-mcp
+   git checkout <commit>
+   uv sync --locked --extra flow
+   ```
 
-## Other clients
-
-If the chosen client already has a working `gemini-pro` connection, go straight to verification. Otherwise run its command on the machine that hosts the client.
+   `uv sync --locked` installs exactly the versions and hashes in `uv.lock`, and fails if the lock does not match.
+3. Register the server in the client, from that checkout:
 
 | Host | Command |
 |---|---|
-| Gemini CLI | `uvx gemini-pro-mcp setup --client gemini` |
-| Antigravity | `uvx gemini-pro-mcp setup --client agy` |
-| Cursor | `uvx gemini-pro-mcp setup --client cursor` |
-| Codex | `uvx gemini-pro-mcp setup --client codex` |
-| Claude Desktop | `uvx gemini-pro-mcp setup --client claude-desktop` |
-| Windsurf | `uvx gemini-pro-mcp setup --client windsurf` |
+| Claude Code | `uv run --locked gemini-pro-mcp setup --client claude` |
+| Gemini CLI | `uv run --locked gemini-pro-mcp setup --client gemini` |
+| Antigravity | `uv run --locked gemini-pro-mcp setup --client agy` |
+| Cursor | `uv run --locked gemini-pro-mcp setup --client cursor` |
+| Codex | `uv run --locked gemini-pro-mcp setup --client codex` |
+| Claude Desktop | `uv run --locked gemini-pro-mcp setup --client claude-desktop` |
+| Windsurf | `uv run --locked gemini-pro-mcp setup --client windsurf` |
 
-For another host with local stdio support, use its native MCP registration tool or configuration format. Set the executable to the resolved path of `uvx`, with the single argument `gemini-pro-mcp`. The [registry manifest](server.json) identifies the published package and transport. Hosted clients that accept only a remote HTTPS endpoint require a different deployment.
+`setup` registers `uv --directory <checkout> run --locked gemini-pro-mcp`. For another host with local stdio support, register that command with its native MCP configuration. Add `--browser` to `setup` only if the user asks for the browser tools (Flow, Gemini app, Notebooks); they then run `uv run --locked --extra flow gemini-pro-mcp flow-login` and sign in to Google themselves.
+
+The Claude Code plugin (`claude plugin install gemini-pro --marketplace kelvinnn/gemini-pro-mcp`) adds the skill and six commands. Use it only once `plugins/gemini-pro/.claude-plugin/plugin.json` pins a full commit (not the `PIN_TO_A_PUSHED_COMMIT` placeholder).
+
+4. Point the user to the "Hardened fork" section of the README: the settings (`GEMINI_PRO_ALLOWED_ROOTS`, `GEMINI_PRO_JULES_REPOS`, the spending caps) and the suggested Claude Code `permissions.ask` rules. Do not change their settings without asking.
 
 ## Verify the connection
 
 Reload MCP through the host if it supports that operation. Once the tool is available, call `google_pro_benefits` with `{}`. It works without Google sign-in or API keys. If a new session or a permission prompt is required, tell the user the one action to take and report which check has actually passed. Gemini CLI also requires a trusted project folder.
 
-For a subsequent live Gemini code review, the user signs in once with the Antigravity CLI (`agy`). Users who request the [Gemini CLI extension](README.md#try-it-in-your-coding-agent) can install it directly with `gemini extensions install https://github.com/Muzaqil555/gemini-pro-mcp`.
+For a live Gemini code review, the user signs in once with the Antigravity CLI (`agy`). Run `uv run --locked gemini-pro-mcp doctor` in the checkout to see what works.
