@@ -1,8 +1,15 @@
 """Gemini through the Antigravity CLI (`agy`), on the user's Google AI Pro quota.
 
-`agy -p` is Google's official non-interactive mode. Every request runs in plan
-mode with the terminal sandbox on, so the agent can read files and search the
-web but not change anything on the user's machine.
+`agy -p` is Google's official non-interactive mode. Every request runs with the
+terminal sandbox on and with MCP tools and terminal commands denied.
+
+- gemini_ask, gemini_research and the Flow shot planner run in plan mode: Gemini
+  can read what it is given and search the web, but cannot change files.
+- gemini_code runs in accept-edits mode, so Gemini CAN edit files, but only in a
+  new git worktree on a new branch (see worktree.py), never in the user's checkout.
+
+Everything passed in `paths` is checked by guard.py first, and each run is
+recorded in the audit log (audit.py).
 """
 
 from __future__ import annotations
@@ -21,6 +28,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp_types import ToolAnnotations
 
 from . import audit, guard
+from . import worktree as worktree_mod
 from .config import Settings
 
 # Windows limits a command line to 32 767 characters; keep room for the rest.
@@ -397,8 +405,8 @@ def format_result(result: AgyResult) -> str:
         reason = f" (finished_reason: {result.finished_reason})" if result.finished_reason else ""
         body = (
             f"Gemini returned no text{reason}. Ask again, passing the conversation_id "
-            "below, or rephrase the request. After gemini_code, check the folder with "
-            "`git diff`: Gemini may have changed files anyway."
+            "below, or rephrase the request. After gemini_code, check the diff below: "
+            "Gemini may have changed files anyway."
         )
         if result.notice:
             body += f"\nagy said: {result.notice}"
@@ -509,7 +517,12 @@ def register(mcp: MCPServer, settings: Settings) -> None:
 
     @mcp.tool(
         annotations=ToolAnnotations(
-            readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=True
+            title="Gemini edits code in a new git worktree (sends code to Google)",
+            # Writes only to a new worktree and branch; existing files are not changed.
+            readOnlyHint=False,
+            destructiveHint=False,
+            idempotentHint=False,
+            openWorldHint=True,
         )
     )
     async def gemini_code(
@@ -519,15 +532,19 @@ def register(mcp: MCPServer, settings: Settings) -> None:
         agent: str | None = None,
         effort: Effort | None = None,
         conversation_id: str | None = None,
+        worktree: str | None = None,
     ) -> str:
-        """Delegate a coding task to Gemini, which reads and EDITS files in one
-        local folder through the Antigravity agent on the user's Google AI Pro plan
-        (no API cost). This changes files: tell the user, and review the result
-        afterwards, e.g. with `git diff`. Gemini can't run terminal commands here,
-        so run the tests yourself afterwards. Antigravity CLI 1.5 can't get approval
-        for file access when it runs headless. Then this tool returns agy's
-        explanation within about a minute and changes nothing; use jules_start
-        instead.
+        """Delegate a coding task to Gemini through the Antigravity agent on the
+        user's Google AI Pro plan (no API cost). Gemini reads the repository and
+        EDITS files, but only in a NEW git worktree on a new branch: the user's
+        checkout and current branch are never touched. Returns the diff to review.
+
+        Before calling, tell the user that the repository's tracked files will be
+        readable by Google's Gemini, and get their OK. `folder` must be inside a git
+        repository with a clean working tree (commit or stash first). Gemini can't
+        run terminal commands here, so run the tests in the worktree afterwards.
+        Antigravity CLI 1.5 can't get approval for file access when it runs
+        headless; then this tool returns agy's explanation and an empty diff.
 
         Good for a well-defined change: fix a bug, add tests, refactor a module.
         For read-only questions use gemini_ask; for a task on a GitHub repo that
@@ -536,35 +553,49 @@ def register(mcp: MCPServer, settings: Settings) -> None:
         Args:
             task: What to change and how to know it is done, e.g. "Add unit tests
                 for parse_date in utils/dates.py; all tests must pass".
-            folder: Absolute path of the project folder Gemini may edit.
+            folder: Absolute path of the project folder (in a clean git repository).
             model: Model id from gemini_models; omit for agy's default.
             agent: Name of an Antigravity agent from gemini_agents to run the task.
             effort: Reasoning effort: "low", "medium", "high", "xhigh" or "max".
-            conversation_id: Continue an earlier gemini_code or gemini_ask chat, e.g.
-                to ask for fixes to the previous change.
+            conversation_id: Continue an earlier gemini_code or gemini_ask chat.
+            worktree: The worktree path an earlier gemini_code call returned, to
+                continue in it (e.g. to ask for fixes to the previous change).
 
         Returns:
-            Gemini's summary of what it changed, and a conversation_id for follow-up
-            requests; or an error if the folder does not exist.
+            Gemini's summary, the branch and worktree it used, the diff, and a
+            conversation_id for follow-up requests; or an error.
         """
         try:
             path = Path(folder).expanduser().resolve()
             if not path.is_dir():
                 return f"Error: folder not found: {path}"
-            return format_result(
-                await ask(
-                    settings,
-                    task,
-                    model=model,
-                    conversation_id=conversation_id,
-                    effort=effort,
-                    mode="accept-edits",
-                    agent=agent,
-                    cwd=path,
-                )
-            )
-        except AgyError as e:
+            guard.check_folder(path)
+            tree = await (worktree_mod.reopen(worktree) if worktree else worktree_mod.create(path))
+        except (guard.OutboundRefused, worktree_mod.WorktreeError) as e:
             return f"Error: {e}"
+        try:
+            result = await ask(
+                settings,
+                task,
+                model=model,
+                conversation_id=conversation_id,
+                effort=effort,
+                mode="accept-edits",
+                agent=agent,
+                cwd=tree.cwd,
+                tool="gemini_code",
+            )
+            answer = format_result(result)
+        except AgyError as e:
+            answer = f"Error: {e}"
+        try:
+            stat, patch = await worktree_mod.diff(tree)
+            if not patch.strip() and not worktree:
+                await worktree_mod.remove(tree)
+                return answer + "\n\nGemini changed no files; the worktree was removed."
+            return answer + "\n\n" + worktree_mod.report(tree, stat, patch)
+        except worktree_mod.WorktreeError as e:
+            return answer + f"\n\nCould not read the changes in {tree.path}: {e}"
 
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True))
     async def gemini_agents() -> str:

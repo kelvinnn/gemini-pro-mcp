@@ -145,20 +145,19 @@ def test_gemini_code_edits_with_accept_edits_mode():
     assert "--sandbox" in args
 
 
-async def test_gemini_code_runs_in_the_folder(tmp_path, monkeypatch):
-    seen = {}
+async def test_gemini_code_refuses_a_folder_outside_git(tmp_path, monkeypatch):
+    calls = []
 
     async def fake_run(args, cwd, timeout):
-        seen["args"], seen["cwd"] = args, cwd
+        calls.append(args)
         return '{"status": "SUCCESS", "response": "changed calc.py"}', ""
 
     monkeypatch.setattr(agy, "run_agy_capture", fake_run)
     mcp = MCPServer("test")
     agy.register(mcp, dataclasses.replace(Settings.from_env(), agy_path="agy"))
     out = text_of(await mcp.call_tool("gemini_code", {"task": "fix", "folder": str(tmp_path)}))
-    assert "changed calc.py" in out
-    assert seen["cwd"] == tmp_path.resolve()
-    assert seen["args"][seen["args"].index("--mode") + 1] == "accept-edits"
+    assert out.startswith("Error:") and "not in a git repository" in out
+    assert calls == []  # see tests/test_gemini_code.py for the worktree flow
 
 
 async def test_network_errors_are_reported_as_jules_errors(monkeypatch):

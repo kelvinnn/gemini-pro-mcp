@@ -18,7 +18,8 @@ benefit and the tool that reaches it; start there when unsure.
 - gemini_ask, gemini_research, gemini_code, gemini_agents, gemini_models: Gemini
   through the Antigravity CLI on the user's Google AI Pro subscription. No API cost;
   second opinions, reading local files, sourced web research, and gemini_code, which
-  EDITS files in a given folder (delegate a coding task, then review the diff).
+  edits a clean git repository in a NEW worktree on a new branch and returns the diff
+  (the user's checkout is never touched).
 - jules_*: Jules, Google's cloud coding agent, on GitHub repos (official API; needs
   JULES_API_KEY from jules.google.com/settings).
 - notebook_*: Gemini Notebook (formerly NotebookLM): notebooks, sources, grounded
