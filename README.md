@@ -84,7 +84,7 @@ uv run --locked gemini-pro-mcp setup --client claude
 claude mcp add gemini-pro --scope user -- uv --directory /path/to/gemini-pro-mcp run --locked gemini-pro-mcp
 ```
 
-**Claude Code plugin.** The plugin starts the server with `uvx --constraints <plugin>/constraints.txt --from git+https://github.com/kelvinnn/gemini-pro-mcp@<commit> gemini-pro-mcp`. Until a pushed commit is pinned in `plugins/gemini-pro/.claude-plugin/plugin.json` (it holds a placeholder), use the checkout above instead. `uvx` cannot use `uv.lock`, so the constraints file pins the same versions without hash checking; the checkout install is the stronger option.
+**Claude Code plugin.** The plugin starts the server with `uvx --constraints <plugin>/constraints.txt --from git+https://github.com/kelvinnn/gemini-pro-mcp@<commit> gemini-pro-mcp`. The commit is pinned in `plugins/gemini-pro/.claude-plugin/plugin.json` and is changed by hand when the fork changes; check it before you install or update the plugin. `uvx` cannot use `uv.lock`, so the constraints file pins the same versions without hash checking; the checkout install is the stronger option.
 
 **Browser tools.** From the checkout: `uv run --locked gemini-pro-mcp setup --client claude --browser`, then `uv run --locked --extra flow gemini-pro-mcp flow-login`, sign in to Google in the Chrome window that opens, and close that window before using the tools.
 
@@ -120,7 +120,7 @@ Send this in the chat of a coding agent that can run commands on your computer:
 
 > Install https://github.com/kelvinnn/gemini-pro-mcp here, from a checkout pinned to commit <commit>, following its INSTALL.md.
 
-The agent should follow [Install the fork](#install-the-fork): a checkout at a commit you reviewed, `uv sync --locked`, then `setup`. In **Claude Code**, the plugin (`claude plugin install gemini-pro --marketplace kelvinnn/gemini-pro-mcp`) adds the Gemini skill and six slash commands; it needs a pinned commit in its manifest first (see above). For other clients or to verify an existing installation, follow the [agent installation instructions](INSTALL.md).
+The agent should follow [Install the fork](#install-the-fork): a checkout at a commit you reviewed, `uv sync --locked`, then `setup`. In **Claude Code**, the plugin (`claude plugin install gemini-pro --marketplace kelvinnn/gemini-pro-mcp`) adds the Gemini skill and six slash commands; it runs the commit pinned in its manifest (see above). For other clients or to verify an existing installation, follow the [agent installation instructions](INSTALL.md).
 
 ### Try your first review
 

@@ -31,7 +31,7 @@ When a user shares this repository link and asks you to install or connect it, i
 
 `setup` registers `uv --directory <checkout> run --locked gemini-pro-mcp`. For another host with local stdio support, register that command with its native MCP configuration. Add `--browser` to `setup` only if the user asks for the browser tools (Flow, Gemini app, Notebooks); they then run `uv run --locked --extra flow gemini-pro-mcp flow-login` and sign in to Google themselves.
 
-The Claude Code plugin (`claude plugin install gemini-pro --marketplace kelvinnn/gemini-pro-mcp`) adds the skill and six commands. Use it only once `plugins/gemini-pro/.claude-plugin/plugin.json` pins a full commit (not the `PIN_TO_A_PUSHED_COMMIT` placeholder).
+The Claude Code plugin (`claude plugin install gemini-pro --marketplace kelvinnn/gemini-pro-mcp`) adds the skill and six commands. It runs the commit pinned in `plugins/gemini-pro/.claude-plugin/plugin.json`; check that it is the commit the user reviewed.
 
 4. Point the user to the "Hardened fork" section of the README: the settings (`GEMINI_PRO_ALLOWED_ROOTS`, `GEMINI_PRO_JULES_REPOS`, the spending caps) and the suggested Claude Code `permissions.ask` rules. Do not change their settings without asking.
 

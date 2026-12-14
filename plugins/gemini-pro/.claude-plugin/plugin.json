@@ -27,7 +27,7 @@
         "--constraints",
         "${CLAUDE_PLUGIN_ROOT}/constraints.txt",
         "--from",
-        "git+https://github.com/kelvinnn/gemini-pro-mcp@PIN_TO_A_PUSHED_COMMIT",
+        "git+https://github.com/kelvinnn/gemini-pro-mcp@c6c30e1bba230aa496e4864050bd2d7ef7900227",
         "gemini-pro-mcp"
       ]
     }
