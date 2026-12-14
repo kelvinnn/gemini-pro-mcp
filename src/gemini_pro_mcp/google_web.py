@@ -24,8 +24,21 @@ from .config import Settings
 from .flow import page as page_lib
 from .flow.browser import FlowError, connect, lock_for, release
 
-PAID = ToolAnnotations(
-    readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True
+# google_act clicks whatever it is told to on the Google AI sites, including buttons
+# that spend plan limits or credits, delete or share; it is marked destructive.
+ACT = ToolAnnotations(
+    title="Operates a Google AI site in the signed-in browser (may spend or change things)",
+    readOnlyHint=False,
+    destructiveHint=True,
+    idempotentHint=False,
+    openWorldHint=True,
+)
+GEMINI_APP = ToolAnnotations(
+    title="Sends a prompt and files to the Gemini app (plan limits)",
+    readOnlyHint=False,
+    destructiveHint=False,
+    idempotentHint=False,
+    openWorldHint=True,
 )
 
 # Sites the tools may open and operate, and the pages that never load: see sites.py.
@@ -246,7 +259,7 @@ def register(mcp: MCPServer, settings: Settings) -> None:
         except Exception as e:  # browser automation can fail in many ways
             return failure(e)
 
-    @mcp.tool(annotations=PAID)
+    @mcp.tool(annotations=ACT)
     async def google_act(
         ref: str,
         action: page_lib.Action = "click",
@@ -286,7 +299,7 @@ def register(mcp: MCPServer, settings: Settings) -> None:
         except Exception as e:  # browser automation can fail in many ways
             return failure(e)
 
-    @mcp.tool(annotations=PAID)
+    @mcp.tool(annotations=GEMINI_APP)
     async def gemini_app(
         prompt: str,
         tool: GeminiTool = "chat",

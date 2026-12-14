@@ -49,9 +49,12 @@ ImageModel = Literal[
 ImageAspect = Literal["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"]
 ImageSize = Literal["1K", "2K", "4K"]
 
+# Each call is billed and cannot be undone, so the paid tools are marked destructive:
+# clients that ask before destructive tools then ask before these.
 PAID = ToolAnnotations(
+    title="Costs money (Gemini API, billed to Google Cloud)",
     readOnlyHint=False,
-    destructiveHint=False,
+    destructiveHint=True,
     idempotentHint=False,
     openWorldHint=True,
 )
@@ -339,6 +342,7 @@ def register(mcp: MCPServer, settings: Settings) -> Media:
 
         COSTS MONEY: billed to the API key's Google Cloud project (about $0.10 per
         second of 720p video, no free tier). Confirm with the user before calling.
+        Refused over GEMINI_PRO_MEDIA_MAX_USD_PER_CALL / _PER_DAY (estimated cost).
 
         Args:
             prompt: Subject, action, setting, camera and sound, e.g. "A red tram
@@ -402,6 +406,7 @@ def register(mcp: MCPServer, settings: Settings) -> Media:
         """Change or extend a video; the result is saved as a new file.
 
         COSTS MONEY: billed like video_generate. Confirm with the user before calling.
+        Refused over the media spending caps, like video_generate.
         Give exactly one of previous_id (from video_generate/video_edit) or
         video_path (a local video of 10 seconds or less).
 
@@ -497,7 +502,8 @@ def register(mcp: MCPServer, settings: Settings) -> Media:
 
         COSTS MONEY: about $0.034 (1K), $0.05 (2K) or $0.11 (4K) per image with
         Nano Banana 2.1; Nano Banana Pro ("gemini-3-pro-image") is $0.13-0.24.
-        No free tier. Confirm with the user before calling.
+        No free tier. Confirm with the user before calling. Refused over
+        GEMINI_PRO_MEDIA_MAX_USD_PER_CALL / _PER_DAY (estimated cost).
 
         Args:
             prompt: What to draw, or how to change the input images, e.g. "Turn

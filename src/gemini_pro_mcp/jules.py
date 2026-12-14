@@ -297,7 +297,15 @@ def register(mcp: MCPServer, settings: Settings) -> None:
         except JulesError as e:
             return f"Error: {e}"
 
-    @mcp.tool(annotations=write)
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Lets Jules start changing the GitHub repository",
+            readOnlyHint=False,
+            destructiveHint=False,
+            idempotentHint=True,
+            openWorldHint=True,
+        )
+    )
     async def jules_approve_plan(session: str) -> str:
         """Approve the plan Jules proposed, so it starts writing code. Only for a
         session started with jules_start(require_plan_approval=True) whose state is

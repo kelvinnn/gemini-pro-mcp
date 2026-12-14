@@ -138,6 +138,13 @@ async def add_sources(page, paths: list[str], urls: list[str], text: str | None)
 
 def register(mcp: MCPServer, settings: Settings) -> None:
     write = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True)
+    upload = ToolAnnotations(
+        title="Uploads files, links or text to Gemini Notebook (Google)",
+        readOnlyHint=False,
+        destructiveHint=False,
+        idempotentHint=False,
+        openWorldHint=True,
+    )
 
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True))
     async def notebook_list() -> str:
@@ -164,7 +171,7 @@ def register(mcp: MCPServer, settings: Settings) -> None:
         except Exception as e:  # browser automation can fail in many ways
             return failure(e)
 
-    @mcp.tool(annotations=write)
+    @mcp.tool(annotations=upload)
     async def notebook_create(
         files: list[str] | None = None,
         urls: list[str] | None = None,
@@ -204,7 +211,7 @@ def register(mcp: MCPServer, settings: Settings) -> None:
         except Exception as e:  # browser automation can fail in many ways
             return failure(e)
 
-    @mcp.tool(annotations=write)
+    @mcp.tool(annotations=upload)
     async def notebook_add_sources(
         notebook: str,
         files: list[str] | None = None,

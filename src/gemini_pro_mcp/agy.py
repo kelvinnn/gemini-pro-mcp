@@ -422,7 +422,9 @@ def parse_models(stdout: str) -> list[tuple[str, str]]:
     return models
 
 
+# Read-only for the user's machine; the prompt and any files in `paths` go to Google.
 READ_ONLY = ToolAnnotations(
+    title="Sends the prompt and listed files to Gemini (Google)",
     readOnlyHint=True,
     destructiveHint=False,
     idempotentHint=False,

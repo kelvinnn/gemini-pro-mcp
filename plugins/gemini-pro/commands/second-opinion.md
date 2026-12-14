@@ -9,18 +9,23 @@ Google AI Pro plan, no API cost) and compare both perspectives:
 $ARGUMENTS
 
 1. Read the relevant local files yourself and form your own concise position first.
-2. Call `gemini_ask` with:
-   - `paths`: the exact files involved (up to 20 000 characters per file, ~22 000 total;
-     split across calls if larger);
-   - `prompt`: state the user's question neutrally — do NOT steer Gemini toward your own
+2. Plan what to send:
+   - `paths`: the exact files involved (up to 20 000 characters per file, ~22 000
+     total; split across calls if larger). Leave out files with secrets or personal data;
+   - `prompt`: the user's question stated neutrally. Do NOT steer Gemini toward your own
      conclusion. Ask for concrete trade-offs, hidden failure modes and a recommendation.
-3. Verify Gemini's claims against the actual code before repeating them.
-4. Present a structured comparison:
+     Note any context from this conversation you put in it.
+3. **Ask first.** Show the user the file paths and a one-line summary of the context in
+   the prompt, say they go to Gemini (Google) through the Antigravity CLI, and wait for
+   a yes. Send nothing they did not approve.
+4. Call `gemini_ask`. Verify Gemini's claims against the actual code before repeating
+   them.
+5. Present a structured comparison:
    - **Where we agree**
    - **Where we disagree** (with evidence from the code)
    - **Recommended next step**
-5. Keep the returned `conversation_id` so the user can follow up in the same thread.
+6. Keep the returned `conversation_id` so the user can follow up in the same thread.
 
 If `gemini_ask` is not available yet because the gemini-pro server is still connecting,
-tell the user it is starting up (the first start installs it and takes a minute or two)
-and ask them to run the command again shortly. Don't present your own opinion as Gemini's.
+tell the user it is starting up and ask them to run the command again shortly. Don't
+present your own opinion as Gemini's.

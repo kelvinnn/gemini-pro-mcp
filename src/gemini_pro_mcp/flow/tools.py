@@ -75,8 +75,14 @@ MEDIA_JS = r"""() => [...document.querySelectorAll('flow-grid-tile-container')]
 DOWNLOAD_MENU = 'button[aria-haspopup="menu"]:has-text("download")'
 
 
+# Spending credits cannot be undone, so the spending tools are marked destructive:
+# clients that ask before destructive tools then ask before these.
 PAID = ToolAnnotations(
-    readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True
+    title="Spends Google Flow credits",
+    readOnlyHint=False,
+    destructiveHint=True,
+    idempotentHint=False,
+    openWorldHint=True,
 )
 
 
@@ -922,6 +928,8 @@ def register(mcp: MCPServer, settings: Settings) -> None:
         """EXPERIMENTAL: approve Flow's pending request; SPENDS FLOW CREDITS.
 
         Answers the question shown by flow_generate. Confirm with the user before calling.
+        Refused over GEMINI_PRO_FLOW_MAX_CREDITS_PER_CALL / _PER_DAY, using the price
+        Flow states.
         Waits for the results and saves new videos/images to the output folder.
 
         Args:
