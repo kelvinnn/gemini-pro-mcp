@@ -4,6 +4,8 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+
 from gemini_pro_mcp import __version__
 from gemini_pro_mcp.install import TOOL_TIMEOUT_SECONDS
 
@@ -29,19 +31,50 @@ def test_extension_and_plugin_manifests_match_package():
     plugin = json.loads((plugin_dir / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
     market = json.loads((ROOT / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))
     assert extension["version"] == plugin["version"] == __version__
+    # The fork never starts the upstream PyPI package: the Gemini CLI extension runs
+    # the installed checkout with exactly the versions in uv.lock.
     assert extension["mcpServers"]["gemini-pro"] == {
-        "command": "uvx",
-        "args": ["--from", f"gemini-pro-mcp=={__version__}", "gemini-pro-mcp"],
+        "command": "uv",
+        "args": ["run", "--locked", "--project", "${extensionPath}", "gemini-pro-mcp"],
         "timeout": TOOL_TIMEOUT_SECONDS * 1000,
     }
-    # The Claude plugin directory only accepts a launcher pinned to a full git commit
-    # (a PyPI version is not a pin there). Pin the server commit before tagging the release.
+    # The plugin starts the fork at one full commit, with dependency versions pinned
+    # by constraints.txt (uvx ignores uv.lock). The commit is set after it is pushed.
     server = plugin["mcpServers"]["gemini-pro"]
     assert server["command"] == "uvx"
-    flag, source, script = server["args"]
+    assert server["args"][:2] == ["--constraints", "${CLAUDE_PLUGIN_ROOT}/constraints.txt"]
+    flag, source, script = server["args"][2:]
     assert (flag, script) == ("--from", "gemini-pro-mcp")
-    assert re.fullmatch(r"git\+https://github\.com/Muzaqil555/gemini-pro-mcp@[0-9a-f]{40}", source)
+    assert re.fullmatch(
+        r"git\+https://github\.com/kelvinnn/gemini-pro-mcp@([0-9a-f]{40}|PIN_TO_A_PUSHED_COMMIT)",
+        source,
+    )
     listed = market["plugins"][0]
     assert listed["name"] == plugin["name"]
     assert (ROOT / listed["source"]).resolve() == plugin_dir
     assert (plugin_dir / "README.md").is_file() and (plugin_dir / "LICENSE").is_file()
+
+
+def locked_versions():
+    tomllib = pytest.importorskip("tomllib")  # Python 3.11+
+    lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
+    return {p["name"]: p["version"] for p in lock["package"] if "version" in p}
+
+
+def test_plugin_constraints_match_the_lockfile():
+    locked = locked_versions()
+    text = (ROOT / "plugins" / "gemini-pro" / "constraints.txt").read_text(encoding="utf-8")
+    pins = dict(re.findall(r"^([A-Za-z0-9_.-]+)==([^ ;\n]+)", text, re.MULTILINE))
+    assert pins, "constraints.txt has no pins"
+    for name, version in pins.items():
+        assert locked.get(name) == version, f"{name}=={version} is not what uv.lock has"
+    # Every runtime dependency of the package itself is pinned.
+    for name in ("google-genai", "httpx", "mcp", "playwright", "imageio-ffmpeg"):
+        assert name in pins, name
+
+
+def test_publishing_workflow_is_disabled():
+    assert not (ROOT / ".github" / "workflows" / "publish.yml").exists()
+    for workflow in (ROOT / ".github" / "workflows").glob("*.yml"):
+        text = workflow.read_text(encoding="utf-8")
+        assert "pypi" not in text.lower() and "mcp-publisher" not in text, workflow.name

@@ -64,7 +64,9 @@ def plugin_launcher(profile):
     manifest = json.loads((folder / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
     assert manifest["version"] == __version__
     server = manifest["mcpServers"]["gemini-pro"]
-    return server["command"], server["args"]
+    # Claude Code expands ${CLAUDE_PLUGIN_ROOT} (the fork's constraints.txt); do the same.
+    args = [arg.replace("${CLAUDE_PLUGIN_ROOT}", str(folder)) for arg in server["args"]]
+    return server["command"], args
 
 
 def main():

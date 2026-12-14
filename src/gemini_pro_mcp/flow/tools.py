@@ -5,10 +5,17 @@ signed-in Chrome profile and spend the Flow credits of their Google AI plan.
 They depend on Flow's web page and can break when Google changes it.
 
 Flow is an agent: you send a request, and before spending credits it asks for
-permission ("...costing 12 credits?"). By default `flow_generate` stops at that
-question and only `flow_approve` answers it, so credits are never spent without
-a separate call. With GEMINI_PRO_AUTO_APPROVE=1 the user has pre-approved
-spending and the tools answer it themselves.
+permission ("...costing 12 credits?"). Credits are never spent without approval:
+
+- `flow_generate` stops at that question; only `flow_approve` answers it.
+- `flow_make_video` first returns its plan and estimated credits; the job only
+  starts when it is called again with `approved_credits` covering the estimate,
+  and it stops if Flow's stated prices would go over that amount.
+- With GEMINI_PRO_AUTO_APPROVE=1 the user has pre-approved spending and the
+  tools answer Flow's question themselves.
+
+Every approval, automatic or not, also goes through the per-call and per-day
+caps in spending.py, using the price Flow states in its question.
 """
 
 from __future__ import annotations
@@ -27,11 +34,11 @@ from typing import Literal
 from mcp.server.mcpserver import MCPServer
 from mcp_types import ToolAnnotations
 
-from .. import agy
+from .. import agy, sites, spending
 from ..config import Settings, spending_note
 from ..stitch import StitchError, stitch
 from . import page as flow_page_lib
-from .browser import FlowError, connect, lock_for
+from .browser import FlowError, connect, lock_for, release
 
 HOME = "https://flow.google.com/?hl=en"
 PROJECT = "https://flow.google.com/project/{id}?hl=en"
@@ -68,8 +75,14 @@ MEDIA_JS = r"""() => [...document.querySelectorAll('flow-grid-tile-container')]
 DOWNLOAD_MENU = 'button[aria-haspopup="menu"]:has-text("download")'
 
 
+# Spending credits cannot be undone, so the spending tools are marked destructive:
+# clients that ask before destructive tools then ask before these.
 PAID = ToolAnnotations(
-    readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True
+    title="Spends Google Flow credits",
+    readOnlyHint=False,
+    destructiveHint=True,
+    idempotentHint=False,
+    openWorldHint=True,
 )
 
 
@@ -83,23 +96,27 @@ class Flow:
         self.lock = lock_for("flow.google.com")  # tool calls and jobs take turns
         await self.lock.acquire()
         try:
-            self.playwright, self.browser = await connect(self.settings)
+            self.playwright, self.context = await connect(self.settings)
+        except BaseException:
+            self.lock.release()
+            raise
+        try:
             self.page = await self._page()
         except BaseException:
+            release()
             self.lock.release()
             raise
         return self
 
     async def __aexit__(self, *exc):
-        self.lock.release()  # the shared connection stays open (see browser.connect)
+        release()  # the shared browser stays open until it is idle (see browser.py)
+        self.lock.release()
 
     async def _page(self):
-        pages = [page for context in self.browser.contexts for page in context.pages]
-        for page in pages:
+        for page in self.context.pages:
             if flow_page_lib.on_host(page.url, "flow.google.com"):
                 return page
-        context = self.browser.contexts[0]
-        page = await context.new_page()
+        page = await self.context.new_page()
         await page.goto(HOME, wait_until="domcontentloaded")
         return page
 
@@ -166,6 +183,10 @@ class Flow:
             ) == "true":
                 return None
         return last
+
+    async def reply_for_model(self) -> str:
+        """The latest agent reply, marked as untrusted page content."""
+        return sites.untrusted(await self.last_reply(), "flow.google.com")
 
     async def last_reply(self) -> str:
         bubbles = self.page.locator(BUBBLE)
@@ -288,13 +309,42 @@ class Flow:
         await self.wait_for_agent(wait_seconds)
         return await self.last_reply()
 
-    async def approve(self, output_dir: Path, stem: str, wait_seconds: float) -> list[Path]:
+    async def approve(
+        self,
+        output_dir: Path,
+        stem: str,
+        wait_seconds: float,
+        *,
+        tool: str,
+        budget: dict | None = None,
+    ) -> list[Path]:
         """Answers the pending question with Approve, then waits for the new
         results and saves them. The grid lists newest first, so the new results
-        are its first tiles."""
+        are its first tiles.
+
+        Before clicking, the price Flow states is checked against the spending
+        caps and recorded; `budget` ({"limit": n, "spent": m}) is the amount the
+        user approved for a whole flow_make_video job."""
         permission = await self.pending_permission()
         if permission is None:
             raise FlowError("Nothing to approve: Flow has no pending question.")
+        question = await permission.inner_text()
+        cost = spending.parse_flow_credits(question)
+        if cost is None:
+            cost = spending.parse_flow_credits(await self.last_reply())
+        amount = cost if cost is not None else spending.FLOW_FALLBACK_CREDITS
+        if budget is not None and budget["spent"] + amount > budget["limit"]:
+            raise FlowError(
+                f"Flow asks for {amount} credits, but only {budget['limit'] - budget['spent']} "
+                f"of the {budget['limit']} credits approved for this job are left. Stopped "
+                "without spending more."
+            )
+        try:
+            spending.charge(self.settings, spending.FLOW, amount, tool=tool, estimated=cost is None)
+        except spending.SpendingRefused as e:
+            raise FlowError(str(e)) from None
+        if budget is not None:
+            budget["spent"] += amount
         before = len(await self.wait_for_media(timeout=5))
         bubbles = await self.page.locator(BUBBLE).count()
         await permission.locator('[role="radio"]').first.click()  # "Approve"
@@ -481,7 +531,7 @@ async def plan_shots(settings: Settings, idea: str, lengths: list[int], aspect: 
             idea=idea, aspect=aspect, count=len(lengths), lengths=", ".join(map(str, lengths))
         )
         try:
-            result = await agy.ask(settings, prompt)
+            result = await agy.ask(settings, prompt, tool="flow_make_video (shot plan)")
             shots = parse_shots(result.response, len(lengths))
             if shots:
                 return shots
@@ -507,6 +557,8 @@ def job_text(job: dict) -> str:
     lines = [f"Job {job['id']}: {job['status']}"]
     if job.get("done_clips") is not None:
         lines.append(f"Clips: {job['done_clips']}/{len(job['lengths'])}")
+    if job.get("budget"):
+        lines.append(f"Credits approved: {job['budget']['spent']}/{job['budget']['limit']} used")
     if job.get("credits_before") and job.get("credits_after"):
         lines.append(f"Flow credits: {job['credits_before']} -> {job['credits_after']}")
     if job.get("output"):
@@ -625,7 +677,9 @@ async def generate_clip(
                     )
                 else:
                     queued = len(await flow.media())
-                    saved = await flow.approve(folder, stem, 900)
+                    saved = await flow.approve(
+                        folder, stem, 900, tool="flow_make_video", budget=job.get("budget")
+                    )
                     if saved:
                         return saved[0]
                     last_error = "the clip did not come back in 15 minutes"
@@ -668,14 +722,21 @@ def register(mcp: MCPServer, settings: Settings) -> None:
         aspect_ratio: Literal["16:9", "9:16"] = "16:9",
         file_name: str | None = None,
         project_id: str | None = None,
+        approved_credits: int | None = None,
     ) -> str:
         """EXPERIMENTAL: make a video of any length with Google Flow, as one .mp4.
 
         SPENDS FLOW CREDITS (about 12 per 8 seconds). Confirm with the user before calling.
-        Splits the idea into 4-8 second shots with Gemini (free), generates each
-        shot in Flow, downloads them and joins them. Runs in the background:
-        returns a job id at once; check it with flow_job (a 2 minute video takes
-        a while, about 15 clips).
+        Splits the idea into 4-8 second shots with Gemini (free; the idea is sent
+        to Gemini through the Antigravity CLI), generates each shot in Flow,
+        downloads them and joins them.
+
+        Without pre-approval the first call only returns the plan and the
+        estimated credits; nothing is spent. Show it to the user, and if they
+        agree call again with the same arguments and approved_credits set to the
+        amount they approved. The job then runs in the background (check it with
+        flow_job) and stops if Flow's prices would go over approved_credits. The
+        per-call and per-day credit caps apply in every case.
 
         Args:
             prompt: The video idea: story, characters, place, style, sound.
@@ -683,13 +744,35 @@ def register(mcp: MCPServer, settings: Settings) -> None:
             aspect_ratio: "16:9" (landscape) or "9:16" (vertical).
             file_name: Optional name for the final .mp4.
             project_id: Flow project to use; default is the open or most recent one.
+            approved_credits: The most credits the user approved for this video.
 
         Returns:
-            The job id and the plan (number of clips, estimated credits).
+            The plan and its cost question, or the job id once approved.
         """
         if not 1 <= duration_seconds <= 600:
             return "Error: duration_seconds must be between 1 and 600."
         lengths = clip_lengths(duration_seconds)
+        estimate = sum(CREDITS_PER_CLIP.get(n, 12) for n in lengths)
+        plan = f"{len(lengths)} clip(s) ({sum(lengths)} s), about {estimate} Flow credits"
+        try:
+            spending.check(settings, spending.FLOW, estimate, tool="flow_make_video")
+        except spending.SpendingRefused as e:
+            return f"Error: {e}"
+        if approved_credits is None and not settings.auto_approve:
+            return (
+                f"flow_make_video would make {plan}. Nothing has been spent. Ask the user; "
+                "if they agree, call flow_make_video again with the same arguments and "
+                f"approved_credits={estimate} (or the amount they approve)."
+            )
+        if approved_credits is not None and approved_credits < estimate:
+            return (
+                f"Error: approved_credits={approved_credits} is below the estimate of "
+                f"{estimate} credits for {plan}. Nothing has been spent."
+            )
+        limit = approved_credits if approved_credits is not None else estimate
+        if approved_credits is None:  # pre-approved: allow Flow's real prices, within the cap
+            limit = max(estimate, int(settings.flow_max_credits_per_call))
+        limit = min(limit, int(settings.flow_max_credits_per_call))
         job_id = uuid.uuid4().hex[:8]
         stem = Path(file_name).stem if file_name else time.strftime("flow-%Y%m%d-%H%M%S")
         job = {
@@ -700,15 +783,15 @@ def register(mcp: MCPServer, settings: Settings) -> None:
             "aspect": aspect_ratio,
             "stem": stem,
             "project_id": project_id,
+            "budget": {"limit": limit, "spent": 0},
         }
         JOBS[job_id] = job
         task = asyncio.create_task(run_job(settings, job))
         _TASKS.add(task)
         task.add_done_callback(_TASKS.discard)
-        estimate = sum(CREDITS_PER_CLIP.get(n, 12) for n in lengths)
         return (
-            f"Started job {job_id}: {len(lengths)} clip(s) ({sum(lengths)} s), "
-            f"about {estimate} Flow credits. Check progress with flow_job('{job_id}')."
+            f"Started job {job_id}: {plan}; it stops before spending more than {limit}. "
+            f"Check progress with flow_job('{job_id}')."
         )
 
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True))
@@ -816,7 +899,8 @@ def register(mcp: MCPServer, settings: Settings) -> None:
         try:
             async with Flow(settings) as flow:
                 await flow.open_project(project_id)
-                reply = await flow.send(request, new_session=new_session, wait_seconds=wait_seconds)
+                raw = await flow.send(request, new_session=new_session, wait_seconds=wait_seconds)
+                reply = sites.untrusted(raw, "flow.google.com")
                 if await flow.pending_permission() is not None:
                     if not settings.auto_approve:
                         return (
@@ -826,10 +910,10 @@ def register(mcp: MCPServer, settings: Settings) -> None:
                     stem = (
                         Path(file_name).stem if file_name else time.strftime("flow-%Y%m%d-%H%M%S")
                     )
-                    paths = await flow.approve(settings.output_dir, stem, 900)
+                    paths = await flow.approve(settings.output_dir, stem, 900, tool="flow_generate")
                     if not paths:
                         return (
-                            f"Approved ({reply.splitlines()[-1] if reply else ''}). Not ready "
+                            f"Approved ({raw.splitlines()[-1][:200] if raw else ''}). Not ready "
                             "yet; call flow_collect in a few minutes."
                         )
                     return "\n".join(f"Saved: {p}" for p in paths) + f"\n\nFlow said:\n{reply}"
@@ -844,6 +928,8 @@ def register(mcp: MCPServer, settings: Settings) -> None:
         """EXPERIMENTAL: approve Flow's pending request; SPENDS FLOW CREDITS.
 
         Answers the question shown by flow_generate. Confirm with the user before calling.
+        Refused over GEMINI_PRO_FLOW_MAX_CREDITS_PER_CALL / _PER_DAY, using the price
+        Flow states.
         Waits for the results and saves new videos/images to the output folder.
 
         Args:
@@ -857,8 +943,10 @@ def register(mcp: MCPServer, settings: Settings) -> None:
             async with Flow(settings) as flow:
                 await flow.open_project()
                 stem = Path(file_name).stem if file_name else time.strftime("flow-%Y%m%d-%H%M%S")
-                paths = await flow.approve(settings.output_dir, stem, wait_seconds)
-                reply = await flow.last_reply()
+                paths = await flow.approve(
+                    settings.output_dir, stem, wait_seconds, tool="flow_approve"
+                )
+                reply = await flow.reply_for_model()
                 if not paths:
                     return (
                         "Approved (credits are being spent). The media is not ready yet. "

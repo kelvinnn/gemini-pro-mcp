@@ -4,8 +4,14 @@
   "description": "Use the rest of your Google AI Pro plan from Gemini CLI: Flow video, Gemini Notebooks, Deep Research, Jules, AI Mode, plus Omni Flash video and Nano Banana images.",
   "mcpServers": {
     "gemini-pro": {
-      "command": "uvx",
-      "args": ["--from", "gemini-pro-mcp==0.1.8", "gemini-pro-mcp"],
+      "command": "uv",
+      "args": [
+        "run",
+        "--locked",
+        "--project",
+        "${extensionPath}",
+        "gemini-pro-mcp"
+      ],
       "timeout": 900000
     }
   }

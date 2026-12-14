@@ -15,7 +15,14 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-DEFAULT_ENV_FILE = Path.home() / ".config" / "gemini-pro-mcp" / ".env"
+DEFAULT_CONFIG_DIR = Path.home() / ".config" / "gemini-pro-mcp"
+DEFAULT_ENV_FILE = DEFAULT_CONFIG_DIR / ".env"
+
+
+def config_dir() -> Path:
+    """The server's own folder: audit log, spending ledger, gemini_code worktrees."""
+    custom = os.environ.get("GEMINI_PRO_CONFIG_DIR")
+    return Path(custom).expanduser() if custom else DEFAULT_CONFIG_DIR
 
 
 def env_file() -> Path:
@@ -106,6 +113,24 @@ def _int(name: str, default: int) -> int:
         return default
 
 
+def _number(name: str, default: float) -> float:
+    """A non-negative number setting; anything else falls back to the default."""
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        value = -1
+    if value < 0:
+        print(
+            f"gemini-pro-mcp: {name}={raw!r} is not a number of 0 or more; using {default}.",
+            file=sys.stderr,
+        )
+        return default
+    return value
+
+
 def _flag(name: str) -> bool:
     return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
 
@@ -129,17 +154,30 @@ class Settings:
     sites) are registered: GEMINI_PRO_ENABLE_BROWSER=1 (or ..._ENABLE_FLOW=1)."""
 
     flow_profile_dir: Path
-    """Chrome profile used by the Flow tools (signed in by the user)."""
-
-    flow_cdp_port: int
-    """Remote debugging port of that Chrome."""
+    """Chrome profile used by the browser tools (signed in by the user; mode 700).
+    Playwright starts it over a pipe: no debugging port is opened."""
 
     flow_project: str | None
     """Flow project id to work in; None uses the open or most recent one."""
 
     auto_approve: bool = False
     """The user pre-approved spending: paid tools run without asking first and
-    Flow's permission questions are answered automatically."""
+    Flow's permission questions are answered automatically (within the caps)."""
+
+    flow_max_credits_per_call: float = 100
+    """Most Flow credits one tool call (or one flow_make_video job) may spend."""
+
+    flow_max_credits_per_day: float = 300
+    """Most Flow credits all tools together may spend in one local day."""
+
+    media_max_usd_per_call: float = 2.0
+    """Most US dollars (estimated) one paid Gemini API media call may cost."""
+
+    media_max_usd_per_day: float = 10.0
+    """Most US dollars (estimated) the paid Gemini API media tools may cost per day."""
+
+    browser_idle_seconds: int = 600
+    """Close the automated browser after this many seconds without a browser tool call."""
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -158,9 +196,13 @@ class Settings:
                     home / ".config" / "gemini-pro-mcp" / "flow-chrome-profile",
                 )
             ).expanduser(),
-            flow_cdp_port=_int("GEMINI_PRO_FLOW_PORT", 9333),
             flow_project=os.environ.get("GEMINI_PRO_FLOW_PROJECT") or None,
             auto_approve=_flag("GEMINI_PRO_AUTO_APPROVE"),
+            flow_max_credits_per_call=_number("GEMINI_PRO_FLOW_MAX_CREDITS_PER_CALL", 100),
+            flow_max_credits_per_day=_number("GEMINI_PRO_FLOW_MAX_CREDITS_PER_DAY", 300),
+            media_max_usd_per_call=_number("GEMINI_PRO_MEDIA_MAX_USD_PER_CALL", 2.0),
+            media_max_usd_per_day=_number("GEMINI_PRO_MEDIA_MAX_USD_PER_DAY", 10.0),
+            browser_idle_seconds=_int("GEMINI_PRO_BROWSER_IDLE_SECONDS", 600),
         )
 
 

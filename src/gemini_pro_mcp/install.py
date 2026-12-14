@@ -90,8 +90,9 @@ def browser_checks(settings: Settings) -> list[Check]:
             Check(
                 "Playwright",
                 None,
-                'not installed: browser tools need `uvx --from "gemini-pro-mcp[flow]" '
-                "gemini-pro-mcp` (setup --browser registers that)",
+                "not installed: browser tools need the [flow] extra: run "
+                "`uv sync --locked --extra flow` in your checkout (setup --browser "
+                "registers that)",
             )
         )
     else:
@@ -184,7 +185,13 @@ def source_root() -> Path | None:
 
 
 def server_command(browser: bool) -> tuple[str, list[str]]:
-    """The command a client runs to start this server, with the Flow extra if needed."""
+    """The command a client runs to start this server, with the Flow extra if needed.
+
+    From a git checkout it is `uv run --locked`, so the client gets exactly the
+    dependency versions and hashes in uv.lock. Otherwise it is the interpreter
+    running this setup. It never registers the PyPI package: that is the upstream
+    project, without this fork's safeguards.
+    """
     root = source_root()
     uv = shutil.which("uv")
     if root and uv:
@@ -193,14 +200,11 @@ def server_command(browser: bool) -> tuple[str, list[str]]:
             "--directory",
             root.as_posix(),
             "run",
+            "--locked",
             *extra,
             "gemini-pro-mcp",
         ]
-    uvx = shutil.which("uvx")
-    if not uvx:
-        return sys.executable, ["-m", "gemini_pro_mcp.server"]
-    extra = "[flow]" if browser else ""
-    return uvx, ["--from", f"gemini-pro-mcp{extra}=={__version__}", "gemini-pro-mcp"]
+    return sys.executable, ["-m", "gemini_pro_mcp.server"]
 
 
 def server_env(browser: bool, auto_approve: bool) -> dict[str, str]:

@@ -24,6 +24,7 @@ from google.genai import errors
 from mcp.server.mcpserver import Context, MCPServer
 from mcp_types import ToolAnnotations
 
+from . import audit, guard, spending
 from .config import Settings, env_file, spending_note
 from .outputs import reserve_output
 
@@ -48,9 +49,12 @@ ImageModel = Literal[
 ImageAspect = Literal["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"]
 ImageSize = Literal["1K", "2K", "4K"]
 
+# Each call is billed and cannot be undone, so the paid tools are marked destructive:
+# clients that ask before destructive tools then ask before these.
 PAID = ToolAnnotations(
+    title="Costs money (Gemini API, billed to Google Cloud)",
     readOnlyHint=False,
-    destructiveHint=False,
+    destructiveHint=True,
     idempotentHint=False,
     openWorldHint=True,
 )
@@ -216,10 +220,17 @@ def failure_text(interaction: Any) -> str | None:
     )
 
 
+DESTINATION = "Gemini API (Google)"
+
+
 def image_part(path: str) -> dict:
     file = Path(path).expanduser()
     if not file.is_file():
         raise MediaError(f"Image not found: {file}")
+    try:
+        file = guard.check_file(file)
+    except guard.OutboundRefused as e:
+        raise MediaError(str(e)) from None
     if file.stat().st_size > MAX_IMAGE_BYTES:
         raise MediaError(f"Image is larger than 20 MB: {file}")
     mime = mimetypes.guess_type(file.name)[0] or "image/jpeg"
@@ -294,7 +305,10 @@ def register(mcp: MCPServer, settings: Settings) -> Media:
         previous_id: str | None,
         wait_seconds: int,
         ctx: Context | None,
+        tool: str,
+        cost: float,
     ) -> str:
+        spending.check(settings, spending.MEDIA, cost, tool=tool)
         request: dict = dict(
             model=VIDEO_MODEL,
             input=content,
@@ -304,6 +318,7 @@ def register(mcp: MCPServer, settings: Settings) -> Media:
         if previous_id:
             request["previous_interaction_id"] = previous_id
         interaction = await media.create(request)
+        spending.record(spending.MEDIA, cost, tool=tool, estimated=True)
         media.names[interaction.id] = name
         return await media.finish_video(interaction, wait_seconds, ctx)
 
@@ -327,6 +342,7 @@ def register(mcp: MCPServer, settings: Settings) -> Media:
 
         COSTS MONEY: billed to the API key's Google Cloud project (about $0.10 per
         second of 720p video, no free tier). Confirm with the user before calling.
+        Refused over GEMINI_PRO_MEDIA_MAX_USD_PER_CALL / _PER_DAY (estimated cost).
 
         Args:
             prompt: Subject, action, setting, camera and sound, e.g. "A red tram
@@ -349,18 +365,31 @@ def register(mcp: MCPServer, settings: Settings) -> Media:
         if len(refs) > 3:
             return "Error: at most 3 reference images are supported."
         try:
+            spending.check(
+                settings, spending.MEDIA, spending.video_usd(resolution), tool="video_generate"
+            )
+            content = frame_content(prompt, first_frame, last_frame, refs)
+            images = [p for p in (first_frame, last_frame, *refs) if p]
+            audit.record(
+                "video_generate",
+                DESTINATION,
+                files=[guard.check_file(p) for p in images] or None,
+                prompt_chars=len(prompt),
+            )
             return await start_video(
-                frame_content(prompt, first_frame, last_frame, refs),
+                content,
                 aspect_ratio=aspect_ratio,
                 resolution=resolution,
                 name=make_file_name(prompt, file_name, "mp4"),
                 previous_id=None,
                 wait_seconds=wait_seconds,
                 ctx=ctx,
+                tool="video_generate",
+                cost=spending.video_usd(resolution),
             )
         except API_ERRORS as e:
             return describe_api_error(e)
-        except MediaError as e:
+        except (MediaError, guard.OutboundRefused, spending.SpendingRefused) as e:
             return f"Error: {e}"
 
     @paid
@@ -377,6 +406,7 @@ def register(mcp: MCPServer, settings: Settings) -> Media:
         """Change or extend a video; the result is saved as a new file.
 
         COSTS MONEY: billed like video_generate. Confirm with the user before calling.
+        Refused over the media spending caps, like video_generate.
         Give exactly one of previous_id (from video_generate/video_edit) or
         video_path (a local video of 10 seconds or less).
 
@@ -397,12 +427,17 @@ def register(mcp: MCPServer, settings: Settings) -> Media:
             return "Error: give exactly one of previous_id or video_path."
         try:
             content: list[dict] = []
+            cost = spending.video_usd(resolution, spending.EXTEND_SECONDS)
+            spending.check(settings, spending.MEDIA, cost, tool="video_edit")
             if video_path:
                 path = Path(video_path).expanduser()
                 if not path.is_file():
                     return f"Error: video not found: {path}"
+                path = guard.check_file(path)
+                audit.record("video_edit", DESTINATION, files=[path])
                 content.append({"type": "video", "uri": await media.upload_video(path)})
             content.append({"type": "text", "text": instruction})
+            audit.record("video_edit", DESTINATION, prompt_chars=len(instruction))
             return await start_video(
                 content,
                 aspect_ratio=aspect_ratio,
@@ -411,10 +446,12 @@ def register(mcp: MCPServer, settings: Settings) -> Media:
                 previous_id=previous_id,
                 wait_seconds=wait_seconds,
                 ctx=ctx,
+                tool="video_edit",
+                cost=spending.video_usd(resolution, spending.EXTEND_SECONDS),
             )
         except API_ERRORS as e:
             return describe_api_error(e)
-        except MediaError as e:
+        except (MediaError, guard.OutboundRefused, spending.SpendingRefused) as e:
             return f"Error: {e}"
 
     @mcp.tool(
@@ -445,7 +482,7 @@ def register(mcp: MCPServer, settings: Settings) -> Media:
             return await media.finish_video(interaction, wait_seconds, ctx)
         except API_ERRORS as e:
             return describe_api_error(e)
-        except MediaError as e:
+        except (MediaError, guard.OutboundRefused, spending.SpendingRefused) as e:
             return f"Error: {e}"
 
     @paid
@@ -465,7 +502,8 @@ def register(mcp: MCPServer, settings: Settings) -> Media:
 
         COSTS MONEY: about $0.034 (1K), $0.05 (2K) or $0.11 (4K) per image with
         Nano Banana 2.1; Nano Banana Pro ("gemini-3-pro-image") is $0.13-0.24.
-        No free tier. Confirm with the user before calling.
+        No free tier. Confirm with the user before calling. Refused over
+        GEMINI_PRO_MEDIA_MAX_USD_PER_CALL / _PER_DAY (estimated cost).
 
         Args:
             prompt: What to draw, or how to change the input images, e.g. "Turn
@@ -483,8 +521,16 @@ def register(mcp: MCPServer, settings: Settings) -> Media:
             The saved image path and an id to pass as previous_id for further edits.
         """
         try:
+            cost = spending.image_usd(model, image_size)
+            spending.check(settings, spending.MEDIA, cost, tool="image_generate")
             content = [image_part(p) for p in input_images or []]
             content.append({"type": "text", "text": prompt})
+            audit.record(
+                "image_generate",
+                DESTINATION,
+                files=[guard.check_file(p) for p in input_images or []] or None,
+                prompt_chars=len(prompt),
+            )
             request: dict = dict(
                 model=model,
                 input=content,
@@ -498,6 +544,7 @@ def register(mcp: MCPServer, settings: Settings) -> Media:
             if previous_id:
                 request["previous_interaction_id"] = previous_id
             interaction = await media.client.aio.interactions.create(**request)
+            spending.record(spending.MEDIA, cost, tool="image_generate", estimated=True)
             interaction = await media.wait(interaction, 300, None)
             failed = failure_text(interaction)
             if failed:
@@ -514,7 +561,7 @@ def register(mcp: MCPServer, settings: Settings) -> Media:
             return f"Saved: {path}\nid: {interaction.id} (pass it as previous_id to refine)"
         except API_ERRORS as e:
             return describe_api_error(e)
-        except MediaError as e:
+        except (MediaError, guard.OutboundRefused, spending.SpendingRefused) as e:
             return f"Error: {e}"
 
     return media

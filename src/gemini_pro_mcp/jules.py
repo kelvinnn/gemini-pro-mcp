@@ -17,6 +17,7 @@ import httpx
 from mcp.server.mcpserver import MCPServer
 from mcp_types import ToolAnnotations
 
+from . import audit
 from .config import Settings, env_file
 
 BASE = "https://jules.googleapis.com/v1alpha"
@@ -60,6 +61,24 @@ async def call(method: str, path: str, body: dict | None = None, params: dict | 
         message = str(message or response.text)
         raise JulesError(f"Jules API {response.status_code}: {message[:500]}")
     return response.json() if response.content else {}
+
+
+def normalize_repo(value: str) -> str:
+    """ "owner/repo", "github/owner/repo" or "sources/github/owner/repo" as
+    "github/owner/repo", lower-cased for comparison."""
+    name = value.strip().strip("/")
+    if name.startswith("sources/"):
+        name = name[len("sources/") :]
+    if name.count("/") == 1:
+        name = f"github/{name}"
+    return name.lower()
+
+
+def allowed_repos() -> set[str]:
+    """GEMINI_PRO_JULES_REPOS: the only repositories jules_start may use
+    (comma- or space-separated, e.g. "owner/repo, github/owner/other")."""
+    raw = os.environ.get("GEMINI_PRO_JULES_REPOS", "")
+    return {normalize_repo(r) for r in raw.replace(",", " ").split() if r.strip()}
 
 
 def session_id(value: str) -> str:
@@ -124,23 +143,32 @@ def register(mcp: MCPServer, settings: Settings) -> None:
         except JulesError as e:
             return f"Error: {e}"
 
-    @mcp.tool(annotations=write)
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Start a Jules coding session on a GitHub repo",
+            readOnlyHint=False,
+            destructiveHint=False,
+            idempotentHint=False,
+            openWorldHint=True,
+        )
+    )
     async def jules_start(
         prompt: str,
         repo: str | None = None,
         branch: str = "main",
         title: str | None = None,
         create_pr: bool = False,
-        require_plan_approval: bool = False,
+        require_plan_approval: bool = True,
     ) -> str:
         """Start a Jules session: Google's coding agent works on a task in one of
         the user's GitHub repositories, in the cloud and asynchronously, within the
         Google AI Pro plan's Jules limits (no extra cost). It can push a branch and
         open a pull request, so confirm the task with the user first.
 
-        Then poll with jules_status, answer questions with jules_message, and
-        approve the plan with jules_approve_plan if you asked for approval. For a
-        change in a local folder use gemini_code instead.
+        Jules always waits for its plan to be approved: read the plan with
+        jules_status, show it to the user, and only on their OK call
+        jules_approve_plan. Only repositories listed in GEMINI_PRO_JULES_REPOS are
+        accepted. For a change in a local folder use gemini_code instead.
 
         Args:
             prompt: The task with acceptance criteria, e.g. "Add input validation
@@ -150,15 +178,30 @@ def register(mcp: MCPServer, settings: Settings) -> None:
             branch: Branch Jules starts from (default "main").
             title: Optional session title; Jules makes one up otherwise.
             create_pr: True lets Jules open a pull request automatically when done.
-            require_plan_approval: True makes Jules wait for jules_approve_plan
-                before it changes any code.
+            require_plan_approval: Always True in this fork: Jules waits for
+                jules_approve_plan before it changes any code. False is refused.
 
         Returns:
             The session id and its web link (https://jules.google.com/session/<id>),
             or an error such as an unknown repository.
         """
+        if not require_plan_approval:
+            return (
+                "Error: this server never lets Jules skip plan approval. Start the "
+                "session with require_plan_approval=True and approve the plan with "
+                "jules_approve_plan once the user has read it."
+            )
+        if repo:
+            allowed = allowed_repos()
+            if normalize_repo(repo) not in allowed:
+                listed = ", ".join(sorted(allowed)) or "none"
+                return (
+                    f"Error: {repo} is not in GEMINI_PRO_JULES_REPOS (allowed: {listed}). "
+                    "Ask the user whether Jules may work on it; they add it to "
+                    "GEMINI_PRO_JULES_REPOS and restart the server."
+                )
         try:
-            body: dict[str, Any] = {"prompt": prompt}
+            body: dict[str, Any] = {"prompt": prompt, "requirePlanApproval": True}
             if title:
                 body["title"] = title
             if repo:
@@ -169,8 +212,12 @@ def register(mcp: MCPServer, settings: Settings) -> None:
                 }
             if create_pr:
                 body["automationMode"] = "AUTO_CREATE_PR"
-            if require_plan_approval:
-                body["requirePlanApproval"] = True
+            audit.record(
+                "jules_start",
+                "Jules API (Google)",
+                prompt_chars=len(prompt),
+                repo=normalize_repo(repo) if repo else None,
+            )
             data = await call("POST", "sessions", body)
             sid = session_id(data.get("name", data.get("id", "")))
             return (
@@ -250,7 +297,15 @@ def register(mcp: MCPServer, settings: Settings) -> None:
         except JulesError as e:
             return f"Error: {e}"
 
-    @mcp.tool(annotations=write)
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            title="Lets Jules start changing the GitHub repository",
+            readOnlyHint=False,
+            destructiveHint=False,
+            idempotentHint=True,
+            openWorldHint=True,
+        )
+    )
     async def jules_approve_plan(session: str) -> str:
         """Approve the plan Jules proposed, so it starts writing code. Only for a
         session started with jules_start(require_plan_approval=True) whose state is
@@ -285,6 +340,7 @@ def register(mcp: MCPServer, settings: Settings) -> None:
             A confirmation that the message was sent, or an error.
         """
         try:
+            audit.record("jules_message", "Jules API (Google)", prompt_chars=len(message))
             await call("POST", f"sessions/{session_id(session)}:sendMessage", {"prompt": message})
             return "Sent. Check jules_status for Jules' reply."
         except JulesError as e:

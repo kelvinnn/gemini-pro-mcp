@@ -49,8 +49,9 @@ def server(monkeypatch):
     return mcp, calls
 
 
-async def test_jules_start_builds_the_session(server):
+async def test_jules_start_builds_the_session(server, monkeypatch):
     mcp, calls = server
+    monkeypatch.setenv("GEMINI_PRO_JULES_REPOS", "o/r")
     out = text_of(
         await mcp.call_tool(
             "jules_start", {"prompt": "Fix login", "repo": "github/o/r", "create_pr": True}
@@ -62,6 +63,38 @@ async def test_jules_start_builds_the_session(server):
     assert body["sourceContext"]["source"] == "sources/github/o/r"
     assert body["sourceContext"]["githubRepoContext"]["startingBranch"] == "main"
     assert body["automationMode"] == "AUTO_CREATE_PR"
+    assert body["requirePlanApproval"] is True  # Jules never runs a plan unapproved
+
+
+async def test_jules_start_refuses_repos_not_allowed(server, monkeypatch):
+    mcp, calls = server
+    out = text_of(await mcp.call_tool("jules_start", {"prompt": "x", "repo": "github/o/r"}))
+    assert out.startswith("Error:") and "GEMINI_PRO_JULES_REPOS" in out and "none" in out
+    monkeypatch.setenv("GEMINI_PRO_JULES_REPOS", "github/o/other, someone/else")
+    out = text_of(await mcp.call_tool("jules_start", {"prompt": "x", "repo": "sources/github/o/r"}))
+    assert "github/o/other" in out and "github/someone/else" in out
+    assert calls == []
+
+
+async def test_jules_start_never_skips_plan_approval(server, monkeypatch):
+    mcp, calls = server
+    monkeypatch.setenv("GEMINI_PRO_JULES_REPOS", "o/r")
+    out = text_of(
+        await mcp.call_tool(
+            "jules_start", {"prompt": "x", "repo": "o/r", "require_plan_approval": False}
+        )
+    )
+    assert out.startswith("Error:") and "plan approval" in out
+    assert calls == []
+    # Without a repository Jules works on nothing of the user's; still plan-approved.
+    await mcp.call_tool("jules_start", {"prompt": "x"})
+    assert calls[0][2]["requirePlanApproval"] is True
+
+
+def test_normalize_repo():
+    assert jules.normalize_repo("Owner/Repo") == "github/owner/repo"
+    assert jules.normalize_repo("sources/github/o/r/") == "github/o/r"
+    assert jules.normalize_repo("github/o/r") == "github/o/r"
 
 
 async def test_jules_status_shows_pr_and_activity(server):
@@ -145,20 +178,19 @@ def test_gemini_code_edits_with_accept_edits_mode():
     assert "--sandbox" in args
 
 
-async def test_gemini_code_runs_in_the_folder(tmp_path, monkeypatch):
-    seen = {}
+async def test_gemini_code_refuses_a_folder_outside_git(tmp_path, monkeypatch):
+    calls = []
 
     async def fake_run(args, cwd, timeout):
-        seen["args"], seen["cwd"] = args, cwd
+        calls.append(args)
         return '{"status": "SUCCESS", "response": "changed calc.py"}', ""
 
     monkeypatch.setattr(agy, "run_agy_capture", fake_run)
     mcp = MCPServer("test")
     agy.register(mcp, dataclasses.replace(Settings.from_env(), agy_path="agy"))
     out = text_of(await mcp.call_tool("gemini_code", {"task": "fix", "folder": str(tmp_path)}))
-    assert "changed calc.py" in out
-    assert seen["cwd"] == tmp_path.resolve()
-    assert seen["args"][seen["args"].index("--mode") + 1] == "accept-edits"
+    assert out.startswith("Error:") and "not in a git repository" in out
+    assert calls == []  # see tests/test_gemini_code.py for the worktree flow
 
 
 async def test_network_errors_are_reported_as_jules_errors(monkeypatch):

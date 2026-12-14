@@ -1,12 +1,31 @@
-# gemini-pro-mcp
+# gemini-pro-mcp (защищённый форк)
 
 [English](../README.md) · [Türkçe](README.tr.md) · **Русский** · [Azərbaycanca](README.az.md)
+
+## Защищённый форк
+
+Это форк [Muzaqil555/gemini-pro-mcp](https://github.com/Muzaqil555/gemini-pro-mcp) от Muzaqil Hesenli (лицензия MIT). Все функции — работа автора оригинала, и они сохранены; форк добавляет к ним защиту. Пакета на PyPI нет: устанавливайте из проверенного вами коммита этого репозитория.
+
+**Почему появился форк.** Проверка безопасности версии v0.1.8 не нашла вредоносного кода, и сервер обращается только к хостам Google. Но нашлось шесть мест, где сервер мог отправить данные, потратить деньги или изменить файлы без ведома пользователя:
+
+1. `flow_make_video` сам подтверждал списание кредитов Flow, не учитывая `GEMINI_PRO_AUTO_APPROVE`.
+2. `gemini_code` запускал Antigravity CLI в режиме `accept-edits` прямо в вашей папке, хотя `agy.py` обещал режим только для чтения.
+3. Файлы и папки отправлялись без фильтра, поэтому `.env` и закрытые ключи могли попасть в Google.
+4. Навык и команды плагина велели агенту отправлять локальные файлы и контекст разговора в Gemini, не спрашивая.
+5. Браузерные инструменты запускали Chrome с `--remote-debugging-port` на 127.0.0.1 для профиля, вошедшего в Google: пока Chrome работал, любая программа на компьютере могла управлять этим аккаунтом.
+6. Установка через `uvx gemini-pro-mcp` не была закреплена за версией, а `uvx --from git+...` игнорирует `uv.lock`.
+
+Решено сохранить все функции и добавить защиту, а не убирать инструменты: сами инструменты полезны, а проблемы касались согласия, расходов и изоляции. Остальной код оригинала не тронут, чтобы обновления можно было проверять и переносить. Форк публичный, чтобы любой, кто его устанавливает, мог прочитать и проверить изменения.
+
+**Что добавлено:** фильтр секретов (`.env*`, ключи, `credentials*`, файлы из `.gitignore`) для всего, что уходит в Google; ограничение папок через `GEMINI_PRO_ALLOWED_ROOTS`; локальный журнал отправок без содержимого; `gemini_code` работает только в чистом git-репозитории, в новом `git worktree`, и возвращает diff; подтверждение каждой траты кредитов Flow и лимиты на вызов и на день (Flow и платные медиа-инструменты); Jules только с одобрением плана и только для репозиториев из `GEMINI_PRO_JULES_REPOS`; Chrome через pipe без порта отладки, только сайты Google AI, страницы аккаунта и оплаты заблокированы; агент спрашивает перед отправкой файлов; установка из закреплённого коммита по `uv.lock`.
+
+Настройки, правила `permissions.ask` для Claude Code и оставшиеся риски — в [разделе «Hardened fork» английского README](../README.md#hardened-fork). Главное: браузерные инструменты автоматизируют веб-приложения Google, и Google может быть против, поэтому используйте отдельный аккаунт Google; всё, что вы решите отправить, всё равно уходит в Google.
 
 **Ваша подписка Google AI Pro внутри Claude Code, Gemini CLI, Antigravity, Cursor, Codex, Claude Desktop и Windsurf.** Gemini 4 Argon, Deep Research, видео во Flow, Gemini Notebooks, Jules и всё остальное, за что вы уже платите, — до 36 инструментов MCP. Настраивается одной командой.
 
 Отправьте своему агенту одно сообщение:
 
-> Установи https://github.com/Muzaqil555/gemini-pro-mcp здесь.
+> Установи здесь https://github.com/kelvinnn/gemini-pro-mcp из копии, закреплённой на коммите <commit>, по его INSTALL.md.
 
 Для первого ревью войдите в аккаунт Google AI Pro или Ultra через `agy` и отправьте агенту сообщение:
 
@@ -21,7 +40,11 @@
 <p align="center"><img src="demo.svg" alt="Демо: doctor проверяет установку, Claude просит Gemini сделать код-ревью и узнаёт остаток кредитов Flow" width="900"></p>
 
 ```bash
-uvx gemini-pro-mcp setup
+git clone https://github.com/kelvinnn/gemini-pro-mcp
+cd gemini-pro-mcp
+git checkout <commit>
+uv sync --locked --extra flow
+uv run --locked gemini-pro-mcp setup
 ```
 
 Перезапустите клиент и попросите его вызвать `google_pro_benefits` и назвать инструмент для проверки локального файла. Этот первый вызов работает без интернета и API-ключа.
@@ -34,7 +57,7 @@ uvx gemini-pro-mcp setup
 - **Весь план, а не только чат.** Deep Research, Google Flow (видео любой длины и все инструменты Flow), Gemini Notebooks (Audio Overview, тесты, слайды), AI Mode, Jules и приложение Gemini.
 - **Второй мозг для вашего код-агента.** Claude или Codex могут попросить у Gemini ревью кода, веб-исследование с источниками или правку, не выходя из сессии.
 - **Одна команда для установки, одна для проверки.** `setup` добавляет сервер во все найденные клиенты. `doctor` показывает, что работает, и подсказывает, как исправить остальное.
-- **Безопасно по умолчанию.** Gemini читает файлы в песочнице и ничего не меняет, пока не вызван `gemini_code`. Платные вызовы сначала спрашивают разрешение. Браузерные инструменты выключены, пока вы их не включите, а сервер никогда не видит ваш пароль Google.
+- **Безопасно по умолчанию.** Gemini читает файлы в песочнице и ничего не меняет, пока не вызван `gemini_code`, а он правит только новый `git worktree`. Каждая трата сначала спрашивает разрешение и ограничена лимитами. Платные вызовы сначала спрашивают разрешение. Браузерные инструменты выключены, пока вы их не включите, а сервер никогда не видит ваш пароль Google.
 
 Попросите агента, например:
 
@@ -50,19 +73,23 @@ uvx gemini-pro-mcp setup
 3. Выполните:
 
 ```bash
-uvx gemini-pro-mcp setup
+git clone https://github.com/kelvinnn/gemini-pro-mcp
+cd gemini-pro-mcp
+git checkout <commit>
+uv sync --locked --extra flow
+uv run --locked gemini-pro-mcp setup
 ```
 
 `setup` находит на компьютере Claude Code, Codex, Antigravity CLI и Gemini CLI, добавляет сервер в каждый из них и проверяет, что работает. Затем перезапустите клиенты.
 
-- `--browser` — также включает инструменты Flow, приложения Gemini, AI Mode и Notebooks. После этого один раз выполните `uvx gemini-pro-mcp flow-login` и войдите в Google в открывшемся окне.
-- `--auto-approve` — платные инструменты работают без подтверждения.
+- `--browser` — также включает инструменты Flow, приложения Gemini, AI Mode и Notebooks. После этого один раз выполните `uv run --locked --extra flow gemini-pro-mcp flow-login` и войдите в Google в открывшемся окне.
+- `--auto-approve` — платные инструменты работают без подтверждения (лимиты продолжают действовать).
 - `--dry-run` — показывает изменения, ничего не меняя.
 
 Проверить позже:
 
 ```bash
-uvx --from "gemini-pro-mcp[flow]" gemini-pro-mcp doctor --flow
+uv run --locked --extra flow gemini-pro-mcp doctor --flow
 ```
 
 Для медиа-инструментов (`video_generate`, `image_generate`) нужен API-ключ из [Google AI Studio](https://aistudio.google.com/apikey). Запишите его в `~/.config/gemini-pro-mcp/.env` как `GEMINI_API_KEY=...`.
@@ -71,4 +98,4 @@ uvx --from "gemini-pro-mcp[flow]" gemini-pro-mcp doctor --flow
 
 Все инструменты, цены, настройки и раздел о Flow — в [README на английском](../README.md). Хотите помочь — загляните в [CONTRIBUTING.md](../CONTRIBUTING.md) и задачи с меткой [`good first issue`](https://github.com/Muzaqil555/gemini-pro-mcp/labels/good%20first%20issue). Вопросы — в [Discussions](https://github.com/Muzaqil555/gemini-pro-mcp/discussions).
 
-Это независимый проект с открытым исходным кодом, не связанный с Google или Anthropic. Инструменты Flow автоматизируют сайт Google, что может противоречить условиям использования Google. Используйте на свой риск. Лицензия: [MIT](../LICENSE).
+Это форк [Muzaqil555/gemini-pro-mcp](https://github.com/Muzaqil555/gemini-pro-mcp), независимый проект с открытым исходным кодом, не связанный с Google или Anthropic. Инструменты Flow автоматизируют сайт Google, что может противоречить условиям использования Google. Используйте на свой риск. Лицензия: [MIT](../LICENSE).

@@ -15,6 +15,7 @@ class FakeKeyboard:
 
 class FakeTarget:
     first = property(lambda self: self)
+    in_permission_question = False
 
     async def count(self):
         return 1
@@ -23,6 +24,8 @@ class FakeTarget:
         return None
 
     async def evaluate(self, script):
+        if "flow-permission-message" in script:
+            return self.in_permission_question
         return True  # a contenteditable prompt box
 
     async def click(self, timeout=None):
@@ -52,3 +55,11 @@ async def test_replace_selects_all_with_the_key_of_the_platform():
     await page_lib._act(page, "3", "replace", "new prompt", None)
     assert page.keyboard.pressed == ["ControlOrMeta+A", "Delete"]
     assert page.keyboard.typed == ["new prompt"]
+
+
+async def test_google_act_does_not_answer_flows_spending_question(monkeypatch):
+    monkeypatch.setattr(FakeTarget, "in_permission_question", True)
+    import pytest
+
+    with pytest.raises(ValueError, match="flow_approve"):
+        await page_lib._act(FakePage(), "7", "click", None, None)

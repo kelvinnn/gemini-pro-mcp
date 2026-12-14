@@ -1,0 +1,19 @@
+# SkillSpector baseline — findings listed here are suppressed on future scans.
+# Every finding below was checked by hand; each reason says why it is accepted.
+# Use with: skillspector scan <this folder> --use-shipped-baseline
+version: 2
+scanner_version: 2.12.0
+rules: []
+fingerprints:
+- hash: sha256:d4d9ba76c054f35fc6e8825bb9cef2c5bf60f1c37f538a4dc658f9ec098c0391
+  rule_id: RP1
+  file: constraints.txt
+  reason: 'Matches the header comment explaining that uvx does not read uv.lock. The file itself pins every dependency to the uv.lock version, and the plugin pins the server to a full commit.'
+- hash: sha256:8e9a9a9a247a6378d33faf8d7b2f3ced6906df802c47ff5a9ef5e7bc366ce6bd
+  rule_id: EA2
+  file: README.md
+  reason: "Matches 'without asking' in the text describing the upstream problems this fork fixes."
+- hash: sha256:41b68dc60851c2cbe6cb45c49eacfbb7fbf7d93abd24a26c7ccafb909add3a8d
+  rule_id: EA2
+  file: skills/gemini-pro/SKILL.md
+  reason: "Matches the rule 'Never ask the user to paste a key into the chat', which is a safety rule, not autonomy."

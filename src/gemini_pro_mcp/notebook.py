@@ -16,6 +16,7 @@ from typing import Literal
 from mcp.server.mcpserver import MCPServer
 from mcp_types import ToolAnnotations
 
+from . import audit, sites
 from .config import Settings
 from .google_web import Tab, failure, local_files
 from .outputs import reserve_output
@@ -100,6 +101,13 @@ async def add_sources(page, paths: list[str], urls: list[str], text: str | None)
     if not dialog_open:
         await page.locator('button[aria-label="Add source"]').first.click()
         await page.wait_for_timeout(1500)
+    audit.record(
+        "notebook_sources",
+        "Gemini Notebook (notebooklm.google.com)",
+        files=paths or None,
+        urls=len(urls) or None,
+        text_chars=len(text) if text else None,
+    )
     if paths:
         async with page.expect_file_chooser(timeout=15_000) as chooser:
             await click_text(page, "Upload files")
@@ -130,6 +138,13 @@ async def add_sources(page, paths: list[str], urls: list[str], text: str | None)
 
 def register(mcp: MCPServer, settings: Settings) -> None:
     write = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True)
+    upload = ToolAnnotations(
+        title="Uploads files, links or text to Gemini Notebook (Google)",
+        readOnlyHint=False,
+        destructiveHint=False,
+        idempotentHint=False,
+        openWorldHint=True,
+    )
 
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True))
     async def notebook_list() -> str:
@@ -156,7 +171,7 @@ def register(mcp: MCPServer, settings: Settings) -> None:
         except Exception as e:  # browser automation can fail in many ways
             return failure(e)
 
-    @mcp.tool(annotations=write)
+    @mcp.tool(annotations=upload)
     async def notebook_create(
         files: list[str] | None = None,
         urls: list[str] | None = None,
@@ -196,7 +211,7 @@ def register(mcp: MCPServer, settings: Settings) -> None:
         except Exception as e:  # browser automation can fail in many ways
             return failure(e)
 
-    @mcp.tool(annotations=write)
+    @mcp.tool(annotations=upload)
     async def notebook_add_sources(
         notebook: str,
         files: list[str] | None = None,
@@ -252,6 +267,8 @@ def register(mcp: MCPServer, settings: Settings) -> None:
                         continue
                     stable = stable + 1 if state["last"] == last else 0
                     last = state["last"]
+                if last:
+                    last = sites.untrusted(last, HOST)
                 if last and stable < 3:
                     return (
                         f"{last}\n\n(The answer was still being written when wait_seconds "
@@ -314,7 +331,7 @@ def register(mcp: MCPServer, settings: Settings) -> None:
                 changed = "" if panel != before else " (panel unchanged; check the notebook)"
                 lines = [f"{STUDIO[output]}: {status}{changed}", *[f"Saved: {p}" for p in saved]]
                 lines.append(f"Notebook: {NOTEBOOK.format(id=notebook_id(notebook))}")
-                lines.append("Studio panel:\n" + panel[:3000])
+                lines.append("Studio panel:\n" + sites.untrusted(panel[:3000], HOST))
                 return "\n".join(lines)
         except Exception as e:  # browser automation can fail in many ways
             return failure(e)

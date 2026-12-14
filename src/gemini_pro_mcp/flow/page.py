@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlparse
 
+from .. import audit, guard, sites
+
 ALLOWED = "https://flow.google.com/"
 
 
@@ -143,7 +145,7 @@ async def snapshot(page, max_items: int = 200, text_chars: int = 2500) -> str:
             count += 1
         if lines:
             sections.append(f"--- {title} elements ---\n" + "\n".join(lines))
-    return "\n".join(sections)
+    return sites.untrusted("\n".join(sections), urlparse(page.url).hostname or "page")
 
 
 def frame_for(page, ref: str):
@@ -209,6 +211,13 @@ async def _act(page, ref: str, action: str, text: str | None, files: list[str] |
         raise ValueError(f"No element [{ref}] (the page changed); call google_page again.")
     if (await target.get_attribute("type")) == "password":
         raise ValueError("Typing into password fields is not allowed.")
+    if on_host(page.url, "flow.google.com") and await target.evaluate(
+        "e => !!e.closest('flow-permission-message')"
+    ):
+        raise ValueError(
+            "Flow's spending question is answered with flow_approve or flow_reject, "
+            "which check the credit caps; google_act does not click it."
+        )
 
     if action == "click":
         try:
@@ -234,6 +243,8 @@ async def _act(page, ref: str, action: str, text: str | None, files: list[str] |
         missing = [p for p in paths if not Path(p).is_file()]
         if not paths or missing:
             raise ValueError(f"Give existing local files in `files`. Missing: {missing}")
+        paths = [str(guard.check_file(f)) for f in files or []]
+        audit.record("google_act", f"Google page {urlparse(page.url).hostname}", files=paths)
         is_input = await target.evaluate("e => e.tagName === 'INPUT' && e.type === 'file'")
         if is_input:
             await target.set_input_files(paths)

@@ -19,9 +19,8 @@ from .config import Settings
 from .outputs import reserve_output
 
 INSTALL_HINT = (
-    "Joining videos needs ffmpeg. Install ffmpeg so that `ffmpeg` is on PATH, or install "
-    "the bundled one: `pip install gemini-pro-mcp[flow]` (or `uvx --with imageio-ffmpeg "
-    "gemini-pro-mcp`)."
+    "Joining videos needs ffmpeg. Install ffmpeg so that `ffmpeg` is on PATH, or get the "
+    "bundled one by running `uv sync --locked --extra flow` in your checkout of the fork."
 )
 
 

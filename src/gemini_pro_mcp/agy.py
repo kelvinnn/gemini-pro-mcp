@@ -1,8 +1,15 @@
 """Gemini through the Antigravity CLI (`agy`), on the user's Google AI Pro quota.
 
-`agy -p` is Google's official non-interactive mode. Every request runs in plan
-mode with the terminal sandbox on, so the agent can read files and search the
-web but not change anything on the user's machine.
+`agy -p` is Google's official non-interactive mode. Every request runs with the
+terminal sandbox on and with MCP tools and terminal commands denied.
+
+- gemini_ask, gemini_research and the Flow shot planner run in plan mode: Gemini
+  can read what it is given and search the web, but cannot change files.
+- gemini_code runs in accept-edits mode, so Gemini CAN edit files, but only in a
+  new git worktree on a new branch (see worktree.py), never in the user's checkout.
+
+Everything passed in `paths` is checked by guard.py first, and each run is
+recorded in the audit log (audit.py).
 """
 
 from __future__ import annotations
@@ -20,6 +27,8 @@ from typing import Literal
 from mcp.server.mcpserver import MCPServer
 from mcp_types import ToolAnnotations
 
+from . import audit, guard
+from . import worktree as worktree_mod
 from .config import Settings
 
 # Windows limits a command line to 32 767 characters; keep room for the rest.
@@ -36,8 +45,15 @@ EXIT_GRACE_SECONDS = 10.0
 # tries a search server from the user's agy config or a `curl`. A deny rule instead
 # tells Gemini the tool is off, and it carries on with agy's built-in tools. MCP
 # servers can also act outside the machine (send mail, spend credits), so denying them
-# keeps the read-only tools read-only.
-SESSION_SETTINGS = json.dumps({"permissions": {"deny": ["mcp(*)", "command(*)"]}})
+# keeps the read-only tools read-only. The read_file rules are a second layer behind
+# guard.check_file: they keep Gemini from opening likely secrets inside a folder it was
+# given, which the server itself does not read.
+SECRET_READ_DENY = [f"read_file(**/{pattern})" for pattern in guard.SECRET_PATTERNS]
+SESSION_SETTINGS = json.dumps(
+    {"permissions": {"deny": ["mcp(*)", "command(*)", *SECRET_READ_DENY]}}
+)
+
+DESTINATION = "Gemini (Google) via the Antigravity CLI"
 
 # agy's print mode also can't get approval to read a file. An allow rule should cover
 # that, but in tests with agy 1.5.14, reads under a matching read_file(...) allow rule
@@ -169,10 +185,12 @@ def read_text_file(path: Path, max_chars: int = EMBED_FILE_MAX_CHARS) -> str | N
     return text if len(text) <= max_chars else None
 
 
-def with_files(prompt: str, files: list[Path]) -> str:
+def with_files(prompt: str, files: list[Path], sent: list[dict] | None = None) -> str:
     """Puts the text of small files into the prompt, and lists the rest by path.
 
     The total stays under MAX_PROMPT_CHARS, so the command line fits on Windows.
+    Every file must have passed guard.check_file. `sent`, if given, receives one
+    audit entry per file (path and characters embedded, never the text).
     """
     budget = MAX_PROMPT_CHARS - len(prompt) - 2_000
     included: list[str] = []
@@ -183,8 +201,12 @@ def with_files(prompt: str, files: list[Path]) -> str:
         if text is not None and len(block) <= budget:
             included.append(block)
             budget -= len(block)
+            if sent is not None:
+                sent.append(audit.file_entry(path, len(text)))
         else:
             listed.append(path)
+            if sent is not None:
+                sent.append(audit.file_entry(path, 0))
     parts = []
     if included:
         parts.append(
@@ -197,15 +219,23 @@ def with_files(prompt: str, files: list[Path]) -> str:
 
 
 def workspace_for(paths: list[str] | None) -> tuple[Path, list[Path], list[Path]]:
-    """Returns (working dir, dirs to add, files mentioned) for the given paths."""
+    """Returns (working dir, dirs to add, files mentioned) for the given paths.
+
+    Each path passes the outbound guard first (secret names, .gitignore, allowed
+    roots); a refused path raises guard.OutboundRefused naming it.
+    """
     files: list[Path] = []
     dirs: list[Path] = []
     for raw in paths or []:
-        path = Path(raw).expanduser().resolve()
+        resolved = Path(raw).expanduser().resolve()
+        if not resolved.exists():
+            raise AgyError(f"Path not found: {resolved}")
+        path = guard.check_file(raw)
         if path.is_file():
             files.append(path)
             if path.parent not in dirs:
-                dirs.append(path.parent)
+                # agy gets the file's folder as its workspace: check it like a folder.
+                dirs.append(guard.check_folder(path.parent))
         elif path.is_dir():
             if path not in dirs:
                 dirs.append(path)
@@ -322,13 +352,18 @@ async def ask(
     mode: str = "plan",
     agent: str | None = None,
     cwd: Path | None = None,
+    tool: str = "gemini_ask",
 ) -> AgyResult:
     if not settings.agy_path:
         raise AgyError(INSTALL_HINT)
-    workdir, extra_dirs, files = workspace_for(paths)
+    try:
+        workdir, extra_dirs, files = workspace_for(paths)
+    except guard.OutboundRefused as e:
+        raise AgyError(str(e)) from None
     cwd = cwd or workdir
+    sent: list[dict] = []
     if files:
-        prompt = with_files(prompt, files)
+        prompt = with_files(prompt, files, sent)
     if len(prompt) > MAX_PROMPT_CHARS:
         raise AgyError(
             f"Prompt is {len(prompt)} characters (limit {MAX_PROMPT_CHARS}), with the "
@@ -344,6 +379,13 @@ async def ask(
         timeout=settings.agy_timeout,
         mode=mode,
         agent=agent,
+    )
+    audit.record(
+        tool,
+        DESTINATION,
+        files=sent or None,
+        prompt_chars=len(prompt),
+        folders=[str(d) for d in [cwd, *extra_dirs]],
     )
     out, err = await run_agy_capture(args, cwd, settings.agy_timeout)
     result = parse_output(out)
@@ -363,8 +405,8 @@ def format_result(result: AgyResult) -> str:
         reason = f" (finished_reason: {result.finished_reason})" if result.finished_reason else ""
         body = (
             f"Gemini returned no text{reason}. Ask again, passing the conversation_id "
-            "below, or rephrase the request. After gemini_code, check the folder with "
-            "`git diff`: Gemini may have changed files anyway."
+            "below, or rephrase the request. After gemini_code, check the diff below: "
+            "Gemini may have changed files anyway."
         )
         if result.notice:
             body += f"\nagy said: {result.notice}"
@@ -380,7 +422,9 @@ def parse_models(stdout: str) -> list[tuple[str, str]]:
     return models
 
 
+# Read-only for the user's machine; the prompt and any files in `paths` go to Google.
 READ_ONLY = ToolAnnotations(
+    title="Sends the prompt and listed files to Gemini (Google)",
     readOnlyHint=True,
     destructiveHint=False,
     idempotentHint=False,
@@ -467,6 +511,7 @@ def register(mcp: MCPServer, settings: Settings) -> None:
                     RESEARCH_PROMPT.format(question=question),
                     model=model,
                     effort=effort,
+                    tool="gemini_research",
                 )
             )
         except AgyError as e:
@@ -474,7 +519,12 @@ def register(mcp: MCPServer, settings: Settings) -> None:
 
     @mcp.tool(
         annotations=ToolAnnotations(
-            readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=True
+            title="Gemini edits code in a new git worktree (sends code to Google)",
+            # Writes only to a new worktree and branch; existing files are not changed.
+            readOnlyHint=False,
+            destructiveHint=False,
+            idempotentHint=False,
+            openWorldHint=True,
         )
     )
     async def gemini_code(
@@ -484,15 +534,19 @@ def register(mcp: MCPServer, settings: Settings) -> None:
         agent: str | None = None,
         effort: Effort | None = None,
         conversation_id: str | None = None,
+        worktree: str | None = None,
     ) -> str:
-        """Delegate a coding task to Gemini, which reads and EDITS files in one
-        local folder through the Antigravity agent on the user's Google AI Pro plan
-        (no API cost). This changes files: tell the user, and review the result
-        afterwards, e.g. with `git diff`. Gemini can't run terminal commands here,
-        so run the tests yourself afterwards. Antigravity CLI 1.5 can't get approval
-        for file access when it runs headless. Then this tool returns agy's
-        explanation within about a minute and changes nothing; use jules_start
-        instead.
+        """Delegate a coding task to Gemini through the Antigravity agent on the
+        user's Google AI Pro plan (no API cost). Gemini reads the repository and
+        EDITS files, but only in a NEW git worktree on a new branch: the user's
+        checkout and current branch are never touched. Returns the diff to review.
+
+        Before calling, tell the user that the repository's tracked files will be
+        readable by Google's Gemini, and get their OK. `folder` must be inside a git
+        repository with a clean working tree (commit or stash first). Gemini can't
+        run terminal commands here, so run the tests in the worktree afterwards.
+        Antigravity CLI 1.5 can't get approval for file access when it runs
+        headless; then this tool returns agy's explanation and an empty diff.
 
         Good for a well-defined change: fix a bug, add tests, refactor a module.
         For read-only questions use gemini_ask; for a task on a GitHub repo that
@@ -501,35 +555,49 @@ def register(mcp: MCPServer, settings: Settings) -> None:
         Args:
             task: What to change and how to know it is done, e.g. "Add unit tests
                 for parse_date in utils/dates.py; all tests must pass".
-            folder: Absolute path of the project folder Gemini may edit.
+            folder: Absolute path of the project folder (in a clean git repository).
             model: Model id from gemini_models; omit for agy's default.
             agent: Name of an Antigravity agent from gemini_agents to run the task.
             effort: Reasoning effort: "low", "medium", "high", "xhigh" or "max".
-            conversation_id: Continue an earlier gemini_code or gemini_ask chat, e.g.
-                to ask for fixes to the previous change.
+            conversation_id: Continue an earlier gemini_code or gemini_ask chat.
+            worktree: The worktree path an earlier gemini_code call returned, to
+                continue in it (e.g. to ask for fixes to the previous change).
 
         Returns:
-            Gemini's summary of what it changed, and a conversation_id for follow-up
-            requests; or an error if the folder does not exist.
+            Gemini's summary, the branch and worktree it used, the diff, and a
+            conversation_id for follow-up requests; or an error.
         """
         try:
             path = Path(folder).expanduser().resolve()
             if not path.is_dir():
                 return f"Error: folder not found: {path}"
-            return format_result(
-                await ask(
-                    settings,
-                    task,
-                    model=model,
-                    conversation_id=conversation_id,
-                    effort=effort,
-                    mode="accept-edits",
-                    agent=agent,
-                    cwd=path,
-                )
-            )
-        except AgyError as e:
+            guard.check_folder(path)
+            tree = await (worktree_mod.reopen(worktree) if worktree else worktree_mod.create(path))
+        except (guard.OutboundRefused, worktree_mod.WorktreeError) as e:
             return f"Error: {e}"
+        try:
+            result = await ask(
+                settings,
+                task,
+                model=model,
+                conversation_id=conversation_id,
+                effort=effort,
+                mode="accept-edits",
+                agent=agent,
+                cwd=tree.cwd,
+                tool="gemini_code",
+            )
+            answer = format_result(result)
+        except AgyError as e:
+            answer = f"Error: {e}"
+        try:
+            stat, patch = await worktree_mod.diff(tree)
+            if not patch.strip() and not worktree:
+                await worktree_mod.remove(tree)
+                return answer + "\n\nGemini changed no files; the worktree was removed."
+            return answer + "\n\n" + worktree_mod.report(tree, stat, patch)
+        except worktree_mod.WorktreeError as e:
+            return answer + f"\n\nCould not read the changes in {tree.path}: {e}"
 
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True))
     async def gemini_agents() -> str:
