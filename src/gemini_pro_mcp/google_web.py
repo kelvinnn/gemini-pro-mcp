@@ -23,6 +23,7 @@ from . import audit, benefits, guard, sites
 from .config import Settings
 from .flow import page as page_lib
 from .flow.browser import FlowError, connect, lock_for, release
+from .flow.page import type_text
 
 # google_act clicks whatever it is told to on the Google AI sites, including buttons
 # that spend plan limits or credits, delete or share; it is marked destructive.
@@ -384,7 +385,14 @@ def register(mcp: MCPServer, settings: Settings) -> None:
                 before = (await page.evaluate(RESPONSE_JS))["count"]
                 box = page.get_by_role("textbox", name="Enter a prompt for Gemini")
                 await box.click()
-                await page.keyboard.type(prompt, delay=3)
+                await type_text(page, prompt, delay=3)  # line breaks stay in the box
+                # Check the whole prompt reached the box before sending it once.
+                typed = " ".join((await box.inner_text()).split())
+                last = " ".join(prompt.split())[-40:]
+                if last not in typed:
+                    raise FlowError(
+                        "The prompt did not arrive whole in Gemini's box; nothing was sent."
+                    )
                 await page.keyboard.press("Enter")
                 state = await wait_for_answer(page, before, wait_seconds)
                 if tool == "deep_research":
