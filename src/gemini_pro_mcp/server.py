@@ -35,7 +35,7 @@ benefit and the tool that reaches it; start there when unsure.
   - flow_tools / flow_open_tool use any Flow tool (Image Editor, Video Resizer,
     Transition Machine, Type Overlays, community tools...);
   - flow_collect downloads results.
-- gemini_app (Gemini app: 4 Argon, Deep Research, images, Veo videos, music,
+- gemini_app (Gemini app: Gemini 4, Deep Research, images, Veo videos, music,
   Canvas, files), gemini_app_result, google_ai_mode (AI Mode in Search), and
   google_page / google_act, which read and operate ANY Google AI site like a person:
   Flow, Gemini Notebooks, AI Studio, Jules, Colab, Flow Music, Docs/Drive.

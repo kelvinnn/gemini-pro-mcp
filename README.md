@@ -385,7 +385,7 @@ By default the server tells the model to **confirm with you before every paid ca
 
 | Benefit | How this server reaches it |
 |---|---|
-| Gemini app: 4 Argon, 3.1 Pro, thinking levels, files | `gemini_app` |
+| Gemini app: 4 Hydrogen, 4 Neon, 4 Carbon, thinking levels, files | `gemini_app` |
 | Deep Research | `gemini_app(tool="deep_research")`, then `gemini_app_result` |
 | Images (Nano Banana), Veo videos, music, Canvas, Guided learning in Gemini | `gemini_app(tool=...)` |
 | Gemini Notebook (former NotebookLM): sources, Audio/Video Overviews, slides, quizzes... | `notebook_list`, `notebook_create`, `notebook_add_sources`, `notebook_ask`, `notebook_studio` |

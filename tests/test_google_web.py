@@ -46,3 +46,12 @@ async def test_google_page_refuses_a_site_outside_the_allowed_list(monkeypatch):
 
 def test_check_host_normalizes_case_and_rejects_paths():
     assert google_web.check_host(" GEMINI.GOOGLE.COM ", operate=False) == "gemini.google.com"
+
+
+def test_gemini_app_models_match_the_picker_names():
+    from typing import get_args
+
+    from gemini_pro_mcp import google_web
+
+    assert set(get_args(google_web.GeminiModel)) == set(google_web.MODELS)
+    assert google_web.MODELS["hydrogen"] == "4 Hydrogen"
