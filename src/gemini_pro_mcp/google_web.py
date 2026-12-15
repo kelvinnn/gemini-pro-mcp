@@ -181,7 +181,9 @@ GeminiTool = Literal[
 RESPONSE_JS = r"""() => {
   const all = [...document.querySelectorAll('model-response')];
   const last = all[all.length - 1];
-  if (!last) return {count: 0, text: '', media: []};
+  const queries = [...document.querySelectorAll('user-query')];
+  const query = queries.length ? queries[queries.length - 1].innerText : '';
+  if (!last) return {count: 0, text: '', media: [], query};
   const media = [];
   for (const el of last.querySelectorAll('img, video, audio, source')) {
     const src = el.currentSrc || el.src || '';
@@ -190,7 +192,7 @@ RESPONSE_JS = r"""() => {
     if (el.tagName === 'IMG' && (r.width < 120 || r.height < 120)) continue;  // icons
     media.push({kind: el.tagName.toLowerCase(), src});
   }
-  return {count: all.length, text: last.innerText, media};
+  return {count: all.length, text: last.innerText, media, query};
 }"""
 
 
@@ -205,19 +207,52 @@ async def click_menu_item(page, name: str) -> None:
     await page.wait_for_timeout(800)
 
 
-async def wait_for_answer(page, before: int, timeout: float) -> dict:
-    """Waits until Gemini has finished writing a new answer."""
+def same_chat(a: str, b: str) -> bool:
+    """True when two Gemini URLs show the same chat (the query string aside)."""
+    return urlsplit(a).path.rstrip("/") == urlsplit(b).path.rstrip("/")
+
+
+def shows_prompt(query: str, prompt: str) -> bool:
+    """True when the page's last user message is this prompt. Gemini can switch the
+    tab to an earlier chat (seen after image answers), whose answer is not ours."""
+    start = " ".join(prompt.split())[:40]
+    return not start or start in " ".join(query.split())
+
+
+async def new_chat_url(page, start_url: str, seconds: float = 20) -> str | None:
+    """The URL of the chat Gemini opens for a just-sent first message, or None
+    (a temporary chat keeps its URL)."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if not same_chat(page.url, start_url):
+            return page.url
+        await page.wait_for_timeout(500)
+    return None
+
+
+async def wait_for_answer(
+    page, before: int, timeout: float, prompt: str = "", chat_url: str | None = None
+) -> dict:
+    """Waits until Gemini has finished writing a new answer. With `prompt`, only an
+    answer to that prompt counts; if the tab has moved to another chat, it goes back
+    to `chat_url` (the chat the prompt was sent in)."""
     deadline = time.monotonic() + timeout
     quiet = 0
     state = await page.evaluate(RESPONSE_JS)
     while time.monotonic() < deadline:
         await page.wait_for_timeout(1500)
+        if chat_url and not same_chat(page.url, chat_url):
+            await page.goto(chat_url, wait_until="domcontentloaded")
+            await page.wait_for_timeout(3000)
+            before, quiet = 0, 0  # our chat holds only our prompt and its answer
         state = await page.evaluate(RESPONSE_JS)
+        ours = shows_prompt(state.get("query", ""), prompt)
         writing = await page.locator('button[aria-label="Stop response"]').count()
-        quiet = quiet + 1 if (state["count"] > before and not writing) else 0
+        quiet = quiet + 1 if (state["count"] > before and ours and not writing) else 0
         if quiet >= 2:
             break
     state["done"] = quiet >= 2
+    state["ours"] = shows_prompt(state.get("query", ""), prompt)
     return state
 
 
@@ -393,8 +428,10 @@ def register(mcp: MCPServer, settings: Settings) -> None:
                     raise FlowError(
                         "The prompt did not arrive whole in Gemini's box; nothing was sent."
                     )
+                start_url = page.url
                 await page.keyboard.press("Enter")
-                state = await wait_for_answer(page, before, wait_seconds)
+                chat_url = await new_chat_url(page, start_url)
+                state = await wait_for_answer(page, before, wait_seconds, prompt, chat_url)
                 if tool == "deep_research":
                     start = page.get_by_role("button", name=re.compile("Start research", re.I))
                     if await start.count():
@@ -406,6 +443,16 @@ def register(mcp: MCPServer, settings: Settings) -> None:
                             f"{plan}\n\nChat: {page.url}\n"
                             "Fetch the report later with gemini_app_result(chat_url)."
                         )
+                chat = chat_url or page.url
+                if not state["ours"]:  # never return another chat's answer or images
+                    if chat_url:
+                        where = f"Your prompt's chat: {chat}\nFetch it with gemini_app_result."
+                    else:
+                        where = "The chat it went to is unknown; check the Gemini app's history."
+                    return (
+                        "Gemini's tab was showing a different chat when the answer was read, "
+                        f"so nothing was saved.\n{where}"
+                    )
                 saved, unsaved = [], []
                 stem = time.strftime("gemini-%Y%m%d-%H%M%S")
                 for item in state["media"]:
@@ -419,7 +466,7 @@ def register(mcp: MCPServer, settings: Settings) -> None:
                 lines += [f"Could not save {u}" for u in unsaved]
                 if not state["done"]:
                     lines.append("(Gemini was still working; call gemini_app_result later.)")
-                lines.append(f"Chat: {page.url}")
+                lines.append(f"Chat: {chat}")
                 return "\n".join(lines)
         except Exception as e:  # browser automation can fail in many ways
             return failure(e)

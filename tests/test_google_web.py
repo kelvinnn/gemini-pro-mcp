@@ -55,3 +55,73 @@ def test_gemini_app_models_match_the_picker_names():
 
     assert set(get_args(google_web.GeminiModel)) == set(google_web.MODELS)
     assert google_web.MODELS["hydrogen"] == "4 Hydrogen"
+
+
+def test_same_chat_ignores_the_query_string():
+    from gemini_pro_mcp.google_web import same_chat
+
+    a = "https://gemini.google.com/app/fab654696e270a6b?hl=en"
+    assert same_chat(a, "https://gemini.google.com/app/fab654696e270a6b")
+    assert not same_chat(a, "https://gemini.google.com/app/38a660e5fd1f189a?hl=en")
+    assert not same_chat(a, "https://gemini.google.com/app?hl=en")
+
+
+def test_shows_prompt_matches_only_the_chat_that_holds_the_prompt():
+    from gemini_pro_mcp.google_web import shows_prompt
+
+    pie = "The two attached drawings are style references from one mascot.\n\nDraw a pie."
+    assert shows_prompt(
+        "pie.jpg chick.jpg You said The two attached drawings are style "
+        "references from one mascot. Draw a pie.",
+        pie,
+    )
+    assert not shows_prompt(
+        "You said The attached drawing is the style and character "
+        "reference: a yellow chick mascot.",
+        pie,
+    )
+
+
+class FakeChatPage:
+    """A Gemini tab that drifts back to an earlier chat after the prompt is sent."""
+
+    def __init__(self):
+        self.url = "https://gemini.google.com/app/fab654696e270a6b?hl=en"  # the old chat
+        self.visited = []
+
+    async def wait_for_timeout(self, ms):
+        pass
+
+    async def goto(self, url, wait_until=None):
+        self.visited.append(url)
+        self.url = url
+
+    async def evaluate(self, script):
+        if "38a660e5fd1f189a" in self.url:  # our chat: our prompt and its answer
+            return {"count": 1, "text": "Pie sheet", "media": [], "query": "You said Draw a pie"}
+        return {"count": 1, "text": "Chick sheet", "media": [], "query": "You said Draw a chick"}
+
+    def locator(self, selector):
+        class NoStop:
+            async def count(self):
+                return 0
+
+        return NoStop()
+
+
+async def test_wait_for_answer_goes_back_to_the_prompts_own_chat():
+    from gemini_pro_mcp.google_web import wait_for_answer
+
+    page = FakeChatPage()
+    ours = "https://gemini.google.com/app/38a660e5fd1f189a?hl=en"
+    state = await wait_for_answer(page, 0, 30, "Draw a pie", ours)
+    assert page.visited == [ours]
+    assert state["done"] and state["ours"] and state["text"] == "Pie sheet"
+
+
+async def test_wait_for_answer_never_takes_another_chats_answer():
+    from gemini_pro_mcp.google_web import wait_for_answer
+
+    page = FakeChatPage()  # temporary chat: no URL of our own to go back to
+    state = await wait_for_answer(page, 0, 0.01, "Draw a pie", None)
+    assert not state["done"] and not state["ours"]
