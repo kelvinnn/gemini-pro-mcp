@@ -18,6 +18,18 @@ from .. import audit, guard, sites
 ALLOWED = "https://flow.google.com/"
 
 
+async def type_text(page, text: str, delay: int = 5) -> None:
+    """Types text into the focused box. Playwright types a line break as Enter,
+    which sends the message in chat boxes (Gemini, Flow), so the lines are typed
+    one by one with Shift+Enter between them: one new line, nothing sent."""
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    for i, line in enumerate(lines):
+        if i:
+            await page.keyboard.press("Shift+Enter")
+        if line:
+            await page.keyboard.type(line, delay=delay)
+
+
 def on_host(url: str, host: str) -> bool:
     """True when `url` is served from `host` itself (not just mentioning it)."""
     return (urlparse(url).hostname or "").lower() == host
@@ -250,7 +262,7 @@ async def _act(page, ref: str, action: str, text: str | None, files: list[str] |
                 await page.keyboard.press("Delete")
             else:
                 await target.fill("")
-        await page.keyboard.type(text, delay=5)
+        await type_text(page, text)
     elif action == "press":
         await target.press(text or "Enter")
     elif action == "upload":

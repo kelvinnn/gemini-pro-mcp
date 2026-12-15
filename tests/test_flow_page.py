@@ -63,3 +63,23 @@ async def test_google_act_does_not_answer_flows_spending_question(monkeypatch):
 
     with pytest.raises(ValueError, match="flow_approve"):
         await page_lib._act(FakePage(), "7", "click", None, None)
+
+
+async def test_type_text_keeps_line_breaks_without_sending():
+    class Page:
+        keyboard = FakeKeyboard()
+
+    page = Page()
+    await page_lib.type_text(page, "First paragraph.\n\nSecond paragraph.\r\nThird")
+    assert page.keyboard.typed == ["First paragraph.", "Second paragraph.", "Third"]
+    assert page.keyboard.pressed == ["Shift+Enter"] * 3
+    assert "Enter" not in page.keyboard.pressed
+
+
+async def test_type_text_types_a_single_line_as_before():
+    class Page:
+        keyboard = FakeKeyboard()
+
+    page = Page()
+    await page_lib.type_text(page, "One line")
+    assert page.keyboard.typed == ["One line"] and page.keyboard.pressed == []

@@ -304,7 +304,7 @@ class Flow:
             await page.locator(NEW_SESSION).first.click()
             await page.wait_for_timeout(1000)
         await page.locator(PROMPT_BOX).first.click()
-        await page.keyboard.type(request, delay=5)
+        await flow_page_lib.type_text(page, request)
         await page.locator(SUBMIT).first.click()
         await self.wait_for_agent(wait_seconds)
         return await self.last_reply()
