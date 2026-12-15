@@ -155,12 +155,15 @@ def failure(e: Exception) -> str:
 # --- Gemini app -----------------------------------------------------------
 
 GEMINI = "https://gemini.google.com/app"
+# The Gemini app's model picker (Dec 2026). Each item's accessible name holds the
+# model name, e.g. "Everyday help 4 Hydrogen".
 MODELS = {
-    "flash-lite": "3.5 Flash-Lite",
-    "flash": "3.8 Flash",
-    "pro": "3.1 Pro",
-    "argon": "4 Argon",
+    "auto": "Auto",
+    "hydrogen": "4 Hydrogen",
+    "neon": "4 Neon",
+    "carbon": "4 Carbon",
 }
+GeminiModel = Literal["auto", "hydrogen", "neon", "carbon"]
 DIRECT_TOOLS = {"image": "Create image", "video": "Create video"}
 # Gemini renamed this button; accept the old and the new label.
 TEMPORARY_CHAT = 'button[aria-label="Turn on temporary chat"], button[aria-label="Temporary chat"]'
@@ -305,14 +308,14 @@ def register(mcp: MCPServer, settings: Settings) -> None:
     async def gemini_app(
         prompt: str,
         tool: GeminiTool = "chat",
-        model: Literal["flash-lite", "flash", "pro", "argon"] | None = None,
+        model: GeminiModel | None = None,
         thinking: Literal["low", "medium", "high"] | None = None,
         files: list[str] | None = None,
         temporary: bool = False,
         wait_seconds: int = 300,
     ) -> str:
         """Use the Gemini app (gemini.google.com) on the user's Google AI Pro plan:
-        chat with 4 Argon / 3.1 Pro, Deep Research, create images (Nano Banana),
+        chat with Gemini 4 (Hydrogen, Neon, Carbon), Deep Research, create images (Nano Banana),
         videos (Veo), music, Canvas, Guided learning. Uses the plan's daily limits,
         no API cost. Generated images/videos/music are saved locally.
 
@@ -321,8 +324,10 @@ def register(mcp: MCPServer, settings: Settings) -> None:
             tool: "chat" (default), "image", "video", "music", "canvas",
                 "deep_research" (starts a long report; fetch it later with
                 gemini_app_result) or "guided_learning".
-            model: "argon" (4 Argon, complex tasks), "pro" (3.1 Pro), "flash"
-                (3.8 Flash) or "flash-lite"; default is the app's current choice.
+            model: "auto" (the app picks), "hydrogen" (4 Hydrogen, everyday help),
+                "neon" (4 Neon, deeper analysis) or "carbon" (4 Carbon, code and
+                complex work; may need a higher plan). Default: the app's current
+                choice.
             thinking: "low", "medium" or "high" thinking level.
             files: Local files to attach (images, PDFs, documents...).
             temporary: Use a temporary chat that is not kept in the history.
@@ -351,7 +356,8 @@ def register(mcp: MCPServer, settings: Settings) -> None:
                 if model:
                     await page.locator('button[aria-label^="Open mode picker"]').first.click()
                     await page.wait_for_timeout(800)
-                    await page.get_by_text(MODELS[model], exact=True).first.click()
+                    label = re.compile(rf"(^|\s){re.escape(MODELS[model])}(\s|$)")
+                    await page.get_by_role("menuitemradio", name=label).first.click()
                     await page.wait_for_timeout(800)
                 if thinking:
                     await page.locator('button[aria-label^="Open mode picker"]').first.click()
