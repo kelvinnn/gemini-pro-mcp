@@ -120,7 +120,11 @@ class Tab:
             )
 
     async def save_media(self, src: str, folder: Path, stem: str) -> Path:
-        result = await self.page.evaluate(FETCH_JS, src)
+        try:
+            result = await self.page.evaluate(FETCH_JS, src)
+            data = base64.b64decode(result["data"])
+        except Exception as page_error:  # e.g. an image on a Google image host (CORS)
+            result, data = await fetch_google_media(self.page, src, page_error)
         ext = mimetypes.guess_extension(result.get("type") or "") or ".bin"
         ext = {".jpe": ".jpg"}.get(ext, ext)
         folder.mkdir(parents=True, exist_ok=True)
@@ -129,8 +133,33 @@ class Tab:
         while path.exists():
             path = folder / f"{stem}-{n}{ext}"
             n += 1
-        path.write_bytes(base64.b64decode(result["data"]))
+        path.write_bytes(data)
         return path
+
+
+# Gemini's newer layout shows generated images from Google's image hosts (e.g.
+# lh3.google.com/gg-dl/...), which the page itself may not read (CORS).
+MEDIA_HOSTS = ("google.com", "googleusercontent.com", "ggpht.com")
+
+
+def is_media_host(url: str) -> bool:
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    return parts.scheme == "https" and any(host == h or host.endswith("." + h) for h in MEDIA_HOSTS)
+
+
+async def fetch_google_media(page, src: str, page_error: Exception) -> tuple[dict, bytes]:
+    """Downloads `src` with the browser profile's own cookies, outside the page, but
+    only from Google's own hosts; otherwise re-raises the page's error."""
+    if not is_media_host(src) or sites.blocked_reason(src):
+        raise page_error
+    response = await page.context.request.get(src, timeout=60_000)
+    if not response.ok:
+        raise FlowError(f"HTTP {response.status} downloading the generated file.")
+    if not is_media_host(response.url):
+        raise FlowError("The generated file redirected away from Google; not saved.")
+    mime = (response.headers.get("content-type") or "").split(";")[0].strip()
+    return {"type": mime}, await response.body()
 
 
 def local_files(files: list[str] | None) -> list[str]:
@@ -157,17 +186,27 @@ def failure(e: Exception) -> str:
 
 GEMINI = "https://gemini.google.com/app"
 # The Gemini app's model picker (Dec 2026). Each item's accessible name holds the
-# model name, e.g. "Everyday help 4 Hydrogen".
+# model name: "Everyday help 4 Hydrogen" in the older layout, "Everyday help New
+# Helium" in the newer one ("Deeper analysis Neon", "Code & complex work Carbon").
 MODELS = {
     "auto": "Auto",
-    "hydrogen": "4 Hydrogen",
-    "neon": "4 Neon",
-    "carbon": "4 Carbon",
+    "helium": "Helium",
+    "hydrogen": "Hydrogen",
+    "neon": "Neon",
+    "carbon": "Carbon",
 }
-GeminiModel = Literal["auto", "hydrogen", "neon", "carbon"]
+GeminiModel = Literal["auto", "helium", "hydrogen", "neon", "carbon"]
+# Menu items are matched as substrings, so "Create image" also finds the newer
+# layout's "Create images".
 DIRECT_TOOLS = {"image": "Create image", "video": "Create video"}
-# Gemini renamed this button; accept the old and the new label.
+# Gemini is rolling out a new layout (Dec 2026) to some accounts only, so each
+# control is found by its older or its newer name.
 TEMPORARY_CHAT = 'button[aria-label="Turn on temporary chat"], button[aria-label="Temporary chat"]'
+TEMPORARY_CHAT_ON = 'button[aria-label="Turn off temporary chat"]'
+# The newer layout renames the box for a tool, e.g. "Describe your image".
+PROMPT_BOX = re.compile(r"^(Enter a prompt for Gemini|Ask Gemini|Describe your .+)$")
+TOOLS_MENU = 'button[aria-label="Upload & tools"], button[aria-label^="Open input menu"]'
+MODE_PICKER = 'button[aria-label^="Open mode picker"], button[aria-label^="Selected model"]'
 MORE_TOOLS = {
     "music": "Create music",
     "canvas": "Canvas",
@@ -179,11 +218,19 @@ GeminiTool = Literal[
 ]
 
 RESPONSE_JS = r"""() => {
-  const all = [...document.querySelectorAll('model-response')];
+  // Older layout: <model-response>/<user-query>; newer: <section data-test-id=...>.
+  const all = [...document.querySelectorAll(
+    'model-response, section[data-test-id="model-response"]')];
   const last = all[all.length - 1];
-  const queries = [...document.querySelectorAll('user-query')];
+  const queries = [...document.querySelectorAll(
+    'user-query, section[data-test-id="user-query"]')];
   const query = queries.length ? queries[queries.length - 1].innerText : '';
   if (!last) return {count: 0, text: '', media: [], query};
+  let text = last.innerText;
+  for (const bar of last.querySelectorAll('[role="toolbar"]')) {  // icon names
+    const t = bar.innerText;
+    if (t && text.endsWith(t)) text = text.slice(0, -t.length);
+  }
   const media = [];
   for (const el of last.querySelectorAll('img, video, audio, source')) {
     const src = el.currentSrc || el.src || '';
@@ -192,19 +239,56 @@ RESPONSE_JS = r"""() => {
     if (el.tagName === 'IMG' && (r.width < 120 || r.height < 120)) continue;  // icons
     media.push({kind: el.tagName.toLowerCase(), src});
   }
-  return {count: all.length, text: last.innerText, media, query};
+  if (media.length)  // the newer layout's buttons over an image: not answer text
+    text = text.split('\n').filter(l => !/^(Edit|more_horiz|download|share)$/.test(l.trim()))
+      .join('\n');
+  return {count: all.length, text: text.trim(), media, query};
 }"""
+
+
+async def close_menus(page) -> None:
+    for _ in range(2):  # a submenu, then its menu
+        await page.keyboard.press("Escape")
+        await page.wait_for_timeout(300)
 
 
 async def click_menu_item(page, name: str) -> None:
     item = page.get_by_role("menuitemcheckbox", name=name).or_(
         page.get_by_role("menuitem", name=name)
     )
+    if not await item.count():
+        await close_menus(page)  # an open menu would block the next call in this tab
+        raise FlowError(
+            f"Gemini's menu has no \"{name}\" item in this account's layout of the "
+            "Gemini app, so nothing was sent."
+        )
     try:
         await item.first.click(timeout=5000)
     except Exception:
         await item.first.dispatch_event("click")
     await page.wait_for_timeout(800)
+
+
+async def prompt_box(page):
+    """Gemini's prompt box under any of its known names, else the page's only box."""
+    box = page.get_by_role("textbox", name=PROMPT_BOX)
+    if not await box.count():
+        box = page.get_by_role("textbox")
+        if await box.count() != 1:
+            raise FlowError("Could not find Gemini's prompt box; nothing was sent.")
+    return box.first
+
+
+async def set_temporary(page, on: bool) -> None:
+    """Turns temporary chat on or off. The tab is reused between calls and keeps
+    temporary mode on after going back to the app page, so check before clicking."""
+    is_on = await page.locator(TEMPORARY_CHAT_ON).count() > 0
+    if on and not is_on:
+        await page.locator(TEMPORARY_CHAT).first.click()
+        await page.wait_for_timeout(1500)
+    elif is_on and not on:  # a normal chat must not stay temporary from an earlier call
+        await page.locator(TEMPORARY_CHAT_ON).first.click()
+        await page.wait_for_timeout(1500)
 
 
 def same_chat(a: str, b: str) -> bool:
@@ -351,19 +435,20 @@ def register(mcp: MCPServer, settings: Settings) -> None:
         wait_seconds: int = 300,
     ) -> str:
         """Use the Gemini app (gemini.google.com) on the user's Google AI Pro plan:
-        chat with Gemini 4 (Hydrogen, Neon, Carbon), Deep Research, create images (Nano Banana),
-        videos (Veo), music, Canvas, Guided learning. Uses the plan's daily limits,
-        no API cost. Generated images/videos/music are saved locally.
+        chat with Gemini 4 (Helium or Hydrogen, Neon, Carbon), Deep Research, create
+        images (Nano Banana), videos (Veo), music, Canvas, Guided learning. Uses the
+        plan's daily limits, no API cost. Generated images/videos/music are saved
+        locally.
 
         Args:
             prompt: The request.
             tool: "chat" (default), "image", "video", "music", "canvas",
                 "deep_research" (starts a long report; fetch it later with
                 gemini_app_result) or "guided_learning".
-            model: "auto" (the app picks), "hydrogen" (4 Hydrogen, everyday help),
-                "neon" (4 Neon, deeper analysis) or "carbon" (4 Carbon, code and
-                complex work; may need a higher plan). Default: the app's current
-                choice.
+            model: "auto" (the app picks), "helium" or "hydrogen" (everyday help:
+                Helium in Gemini's newer layout, 4 Hydrogen in the older one),
+                "neon" (deeper analysis) or "carbon" (code and complex work; may
+                need a higher plan). Default: the app's current choice.
             thinking: "low", "medium" or "high" thinking level.
             files: Local files to attach (images, PDFs, documents...).
             temporary: Use a temporary chat that is not kept in the history.
@@ -386,39 +471,50 @@ def register(mcp: MCPServer, settings: Settings) -> None:
                 skip = page.get_by_role("button", name="Use without content apps")
                 if await skip.count():  # the privacy-preserving answer to the app card
                     await skip.first.click()
-                if temporary:
-                    await page.locator(TEMPORARY_CHAT).first.click()
-                    await page.wait_for_timeout(1500)
+                await set_temporary(page, temporary)
                 if model:
-                    await page.locator('button[aria-label^="Open mode picker"]').first.click()
+                    await page.locator(MODE_PICKER).first.click()
                     await page.wait_for_timeout(800)
                     label = re.compile(rf"(^|\s){re.escape(MODELS[model])}(\s|$)")
-                    await page.get_by_role("menuitemradio", name=label).first.click()
+                    item = page.get_by_role("menuitemradio", name=label)
+                    if not await item.count():
+                        shown = await page.get_by_role("menuitemradio").all_inner_texts()
+                        names = ", ".join(" ".join(t.split()) for t in shown) or "none"
+                        await close_menus(page)
+                        raise FlowError(
+                            f'Gemini\'s model menu has no "{MODELS[model]}" (it shows: '
+                            f"{names}); nothing was sent."
+                        )
+                    await item.first.click()
                     await page.wait_for_timeout(800)
                 if thinking:
-                    await page.locator('button[aria-label^="Open mode picker"]').first.click()
+                    await page.locator(MODE_PICKER).first.click()
                     await page.wait_for_timeout(800)
                     await click_menu_item(page, "Thinking level")
                     await page.get_by_text(thinking.capitalize(), exact=True).first.click()
                     await page.wait_for_timeout(800)
                 if paths:
-                    await page.locator('button[aria-label="Upload & tools"]').first.click()
+                    await page.locator(TOOLS_MENU).first.click()
                     await page.wait_for_timeout(800)
                     await page.locator('input[type="file"]').first.set_input_files(paths)
                     await page.keyboard.press("Escape")
                     await page.wait_for_timeout(3000 + 1000 * len(paths))
                 if tool != "chat":
-                    await page.locator('button[aria-label="Upload & tools"]').first.click()
+                    await page.locator(TOOLS_MENU).first.click()
                     await page.wait_for_timeout(800)
                     if tool in MORE_TOOLS:
-                        more = page.locator('button[aria-label="More tools"]').first
+                        more = (
+                            page.locator('button[aria-label="More tools"]')
+                            .or_(page.get_by_role("menuitem", name="More tools"))
+                            .first
+                        )
                         await more.dispatch_event("click")
                         await page.wait_for_timeout(1000)
                         await click_menu_item(page, MORE_TOOLS[tool])
                     else:
                         await click_menu_item(page, DIRECT_TOOLS[tool])
                 before = (await page.evaluate(RESPONSE_JS))["count"]
-                box = page.get_by_role("textbox", name="Enter a prompt for Gemini")
+                box = await prompt_box(page)
                 await box.click()
                 await type_text(page, prompt, delay=3)  # line breaks stay in the box
                 # Check the whole prompt reached the box before sending it once.
