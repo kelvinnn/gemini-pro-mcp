@@ -13,7 +13,7 @@ SOURCE = "https://support.google.com/googleone/answer/14534406"
 BENEFITS: list[dict[str, str]] = [
     # Gemini and models
     {
-        "name": "Gemini app (4 Hydrogen, 4 Neon, 4 Carbon; thinking levels)",
+        "name": "Gemini app (Helium or 4 Hydrogen, Neon, Carbon; thinking levels)",
         "site": "https://gemini.google.com",
         "how": "gemini_app (chat, files, model and thinking level)",
     },
